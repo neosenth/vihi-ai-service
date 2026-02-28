@@ -6,7 +6,7 @@ ConnectRPC API for asynchronous Gemini-based video task analysis.
 
 - issue presigned upload URLs for video analysis input
 - create and track analysis jobs
-- publish `ai.analysis.submitted` events to Kafka
+- publish CloudEvents (type `ai.analysis.submitted`) to `vihi.ai.analysis.events.v1`
 - expose polling/list APIs for job status and results
 
 ## Local Run
@@ -32,4 +32,4 @@ ConnectRPC API for asynchronous Gemini-based video task analysis.
 ## Notes
 
 - Authentication relies on gateway headers (`X-User-ID`, `X-Authenticated=true`).
-- Object ownership is enforced by key prefix: `videos/{user_id}/...`.
+- Object ownership is enforced by key prefix: `ai/{user_id}/...`.

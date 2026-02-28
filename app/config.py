@@ -65,9 +65,7 @@ class S3Config:
 @dataclass
 class KafkaConfig:
     brokers: list[str] = field(default_factory=lambda: ["localhost:9092"])
-    topic_submitted: str = "vihi.ai.analysis.submitted.v1"
-    topic_completed: str = "vihi.ai.analysis.completed.v1"
-    topic_failed: str = "vihi.ai.analysis.failed.v1"
+    topic_events: str = "vihi.ai.analysis.events.v1"
     topic_dlq: str = "vihi.ai.analysis.dlq.v1"
 
 
@@ -79,13 +77,6 @@ class ServiceConfig:
 
 
 @dataclass
-class GeminiConfig:
-    api_key: str = ""
-    model_name: str = "gemini-2.5-flash"
-    timeout_seconds: int = 120
-
-
-@dataclass
 class Config:
     server: ServerConfig
     database: DatabaseConfig
@@ -93,7 +84,6 @@ class Config:
     s3: S3Config
     kafka: KafkaConfig
     service: ServiceConfig
-    gemini: GeminiConfig
 
 
 def load_config() -> Config:
@@ -141,19 +131,12 @@ def load_config() -> Config:
         ),
         kafka=KafkaConfig(
             brokers=brokers,
-            topic_submitted=_env("KAFKA_TOPIC_AI_SUBMITTED", "vihi.ai.analysis.submitted.v1"),
-            topic_completed=_env("KAFKA_TOPIC_AI_COMPLETED", "vihi.ai.analysis.completed.v1"),
-            topic_failed=_env("KAFKA_TOPIC_AI_FAILED", "vihi.ai.analysis.failed.v1"),
+            topic_events=_env("KAFKA_TOPIC_AI_EVENTS", "vihi.ai.analysis.events.v1"),
             topic_dlq=_env("KAFKA_TOPIC_AI_DLQ", "vihi.ai.analysis.dlq.v1"),
         ),
         service=ServiceConfig(
             max_video_size=_env_int("MAX_VIDEO_SIZE", 500 * 1024 * 1024),
             default_currency=_env("DEFAULT_CURRENCY", "INR").upper(),
-        ),
-        gemini=GeminiConfig(
-            api_key=_env("GEMINI_API_KEY", ""),
-            model_name=_env("GEMINI_MODEL", "gemini-2.5-flash"),
-            timeout_seconds=_env_int("GEMINI_TIMEOUT_SECONDS", 120),
         ),
     )
     _validate(cfg)
@@ -171,5 +154,3 @@ def _validate(cfg: Config) -> None:
         raise ValueError("S3_MEDIA_BUCKET is required")
     if not cfg.kafka.brokers:
         raise ValueError("KAFKA_BROKERS is required")
-    if not cfg.gemini.api_key:
-        raise ValueError("GEMINI_API_KEY is required")

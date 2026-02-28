@@ -56,8 +56,8 @@ class JobService:
             "client_request_id": client_request_id,
             "deduplicated": False,
             "force_rerun": force_rerun,
-            "location_latitude": location_latitude if location_latitude else None,
-            "location_longitude": location_longitude if location_longitude else None,
+            "location_latitude": location_latitude if location_latitude is not None else None,
+            "location_longitude": location_longitude if location_longitude is not None else None,
         }
         await self._repo.insert_job(row)
         await self._publish_submitted(row)
@@ -91,7 +91,7 @@ class JobService:
             "time": datetime.now(timezone.utc).isoformat(),
             "data": row,
         }
-        await self._producer.send_and_wait(self._cfg.kafka.topic_submitted, event)
+        await self._producer.send_and_wait(self._cfg.kafka.topic_events, event)
 
     @staticmethod
     def _record_to_dict(rec) -> dict:
