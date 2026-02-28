@@ -6,23 +6,31 @@ import argparse
 import asyncio
 import os
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
 
 
-def _database_url() -> str:
+def _connect_kwargs() -> dict[str, Any]:
     url = os.getenv("DATABASE_URL", "")
     if url:
-        return url
+        return {"dsn": url}
     host = os.getenv("DB_HOST", "localhost")
     port = os.getenv("DB_PORT", "5432")
     user = os.getenv("DB_USER", "vihi")
     password = os.getenv("DB_PASSWORD", "vihi123")
     db_name = os.getenv("DB_NAME", "vihi_ai")
     sslmode = os.getenv("DB_SSLMODE", "disable")
-    return f"postgresql://{user}:{password}@{host}:{port}/{db_name}?sslmode={sslmode}"
+    return {
+        "host": host,
+        "port": int(port),
+        "user": user,
+        "password": password,
+        "database": db_name,
+        "ssl": sslmode not in {"disable", "false", "0", ""},
+    }
 
 
 async def _ensure_table(conn: asyncpg.Connection) -> None:
@@ -37,7 +45,7 @@ async def _ensure_table(conn: asyncpg.Connection) -> None:
 
 
 async def migrate_up() -> None:
-    conn = await asyncpg.connect(_database_url())
+    conn = await asyncpg.connect(**_connect_kwargs())
     try:
         await _ensure_table(conn)
         files = sorted(MIGRATIONS_DIR.glob("*.up.sql"))
@@ -56,7 +64,7 @@ async def migrate_up() -> None:
 
 
 async def migrate_down() -> None:
-    conn = await asyncpg.connect(_database_url())
+    conn = await asyncpg.connect(**_connect_kwargs())
     try:
         await _ensure_table(conn)
         version = await conn.fetchval("SELECT version FROM schema_migrations ORDER BY applied_at DESC LIMIT 1")
