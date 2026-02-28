@@ -11,6 +11,7 @@ dependencies = [
     "protobuf>=5.26.0",
     "connect-python>=0.8.0",
     "uvicorn>=0.40.0",
+    "hypercorn[h2]>=0.17.3",
     "starlette>=0.38.0",
     "pydantic>=2.12.5",
     "pydantic-settings>=2.12.0",

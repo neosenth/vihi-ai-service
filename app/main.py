@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 
-import uvicorn
 from ai.v1.ai_connect import AIServiceASGIApplication
+from hypercorn.asyncio import serve
+from hypercorn.config import Config as HypercornConfig
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse
 from starlette.routing import Mount, Route
@@ -69,10 +70,9 @@ async def shutdown() -> None:
 if __name__ == "__main__":
     try:
         asyncio.run(initialize())
-        uvicorn.run(
-            app,
-            host=cfg.server.host,
-            port=cfg.server.port,
-        )
+        hc = HypercornConfig()
+        hc.bind = [f"{cfg.server.host}:{cfg.server.port}"]
+        # Hypercorn supports h2c (HTTP/2 cleartext) on normal binds.
+        asyncio.run(serve(app, hc))
     finally:
         asyncio.run(shutdown())
