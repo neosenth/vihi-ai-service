@@ -1,0 +1,124 @@
+APP_NAME=vihi-ai-service
+PYTHON=poetry run python
+PYTEST=poetry run pytest
+DOCKER_IMAGE=cr.xsenth.com/neosenth/vihi-ai-service
+DATABASE_URL?=postgresql://vihi:vihi123@localhost:5432/vihi_ai?sslmode=disable
+
+.PHONY: all run test test-cover clean help deps lint fmt \
+        migrate-up migrate-down migrate-status \
+        docker-build tag tag-patch tag-minor tag-major
+
+all: help
+
+run: ## Run the service locally
+	@echo "Starting $(APP_NAME)..."
+	$(PYTHON) -m app.main
+
+deps: ## Install dependencies
+	@echo "Installing dependencies..."
+	poetry install
+
+test: ## Run tests
+	$(PYTEST)
+
+test-cover: ## Run tests with coverage
+	$(PYTEST) --cov=app --cov=scripts --cov-report=term-missing
+
+lint: ## Run basic syntax lint checks
+	$(PYTHON) -m compileall app scripts
+
+fmt: ## Placeholder for formatting checks
+	@echo "No formatter configured yet (kept for parity)."
+
+clean: ## Remove temporary files
+	find . -type d -name "__pycache__" -exec rm -rf {} +
+	find . -type f -name "*.pyc" -delete
+	rm -rf .pytest_cache .mypy_cache .ruff_cache htmlcov .coverage*
+
+migrate-up: ## Apply all pending migrations
+	@echo "Applying migrations..."
+	DATABASE_URL="$(DATABASE_URL)" $(PYTHON) -m scripts.migrate up
+	@echo "Migrations applied successfully."
+
+migrate-down: ## Rollback the last migration
+	@echo "Rolling back last migration..."
+	DATABASE_URL="$(DATABASE_URL)" $(PYTHON) -m scripts.migrate down
+	@echo "Migration rolled back successfully."
+
+migrate-status: ## Show current migration version
+	@echo "Current migration version:"
+	@echo "Run SQL query: SELECT * FROM schema_migrations ORDER BY applied_at DESC LIMIT 5;"
+
+docker-build: ## Build docker image
+	docker build -t $(DOCKER_IMAGE):latest .
+
+help: ## Show this help message
+	@echo "Usage: make [target]"
+	@echo ""
+	@echo "Build & Run:"
+	@grep -E '^(run|deps|test|test-cover|lint|fmt|clean):.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
+	@echo ""
+	@echo "Migrations:"
+	@grep -E '^migrate-[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
+	@echo ""
+	@echo "Docker:"
+	@grep -E '^docker-[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
+	@echo ""
+	@echo "Versioning:"
+	@grep -E '^tag(-[a-z]+)?:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
+
+tag: tag-patch ## Tag and push a new version (defaults to patch)
+
+tag-patch: ## Increment patch version (v1.0.0 -> v1.0.1)
+	@LATEST=$$(git describe --tags --abbrev=0 2>/dev/null); \
+	if [ -n "$$LATEST" ]; then \
+		COMMITS=$$(git rev-list $$LATEST..HEAD --count 2>/dev/null || echo "0"); \
+		if [ "$$COMMITS" -eq 0 ]; then \
+			echo "No new commits since $$LATEST; skipping tag."; \
+			exit 0; \
+		fi; \
+	fi; \
+	LATEST=$${LATEST:-v0.0.0}; \
+	MAJOR=$$(echo $$LATEST | sed 's/v//' | cut -d. -f1); \
+	MINOR=$$(echo $$LATEST | sed 's/v//' | cut -d. -f2); \
+	PATCH=$$(echo $$LATEST | sed 's/v//' | cut -d. -f3); \
+	NEW_PATCH=$$((PATCH + 1)); \
+	NEW_TAG="v$$MAJOR.$$MINOR.$$NEW_PATCH"; \
+	echo "Bumping $$LATEST -> $$NEW_TAG"; \
+	git tag -a $$NEW_TAG HEAD -m "Release $$NEW_TAG"; \
+	git push origin $$NEW_TAG
+
+tag-minor: ## Increment minor version (v1.0.3 -> v1.1.0)
+	@LATEST=$$(git describe --tags --abbrev=0 2>/dev/null); \
+	if [ -n "$$LATEST" ]; then \
+		COMMITS=$$(git rev-list $$LATEST..HEAD --count 2>/dev/null || echo "0"); \
+		if [ "$$COMMITS" -eq 0 ]; then \
+			echo "No new commits since $$LATEST; skipping tag."; \
+			exit 0; \
+		fi; \
+	fi; \
+	LATEST=$${LATEST:-v0.0.0}; \
+	MAJOR=$$(echo $$LATEST | sed 's/v//' | cut -d. -f1); \
+	MINOR=$$(echo $$LATEST | sed 's/v//' | cut -d. -f2); \
+	NEW_MINOR=$$((MINOR + 1)); \
+	NEW_TAG="v$$MAJOR.$$NEW_MINOR.0"; \
+	echo "Bumping $$LATEST -> $$NEW_TAG"; \
+	git tag -a $$NEW_TAG HEAD -m "Release $$NEW_TAG"; \
+	git push origin $$NEW_TAG
+
+tag-major: ## Increment major version (v1.2.3 -> v2.0.0)
+	@LATEST=$$(git describe --tags --abbrev=0 2>/dev/null); \
+	if [ -n "$$LATEST" ]; then \
+		COMMITS=$$(git rev-list $$LATEST..HEAD --count 2>/dev/null || echo "0"); \
+		if [ "$$COMMITS" -eq 0 ]; then \
+			echo "No new commits since $$LATEST; skipping tag."; \
+			exit 0; \
+		fi; \
+	fi; \
+	LATEST=$${LATEST:-v0.0.0}; \
+	MAJOR=$$(echo $$LATEST | sed 's/v//' | cut -d. -f1); \
+	NEW_MAJOR=$$((MAJOR + 1)); \
+	NEW_TAG="v$$NEW_MAJOR.0.0"; \
+	echo "Bumping $$LATEST -> $$NEW_TAG"; \
+	git tag -a $$NEW_TAG HEAD -m "Release $$NEW_TAG"; \
+	git push origin $$NEW_TAG

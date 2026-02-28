@@ -1,0 +1,1 @@
+"""vihi-ai-service package."""
