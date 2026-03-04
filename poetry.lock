@@ -1431,7 +1431,7 @@ standard = ["colorama (>=0.4) ; sys_platform == \"win32\"", "httptools (>=0.6.3)
 
 [[package]]
 name = "vihi-api"
-version = "0.0.78"
+version = "0.0.79"
 description = "Auto-generated ConnectRPC client for VIHI"
 optional = false
 python-versions = "^3.8"
@@ -1446,8 +1446,8 @@ protobuf = "^5.26.0"
 [package.source]
 type = "git"
 url = "https://git.xsenth.com/neosenth/vihi-gen-python.git"
-reference = "v0.0.78"
-resolved_reference = "61001267fc4847ec26c4a4c0c0fa3153d160fff8"
+reference = "v0.0.79"
+resolved_reference = "afe776a824bd3bdd64e761b185634a246fbe5436"
 
 [[package]]
 name = "websockets"
@@ -1558,4 +1558,4 @@ type = ["pytest-mypy"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "a071837b51600a58386f014e35ce3729c9fee2855e85c0515abbac0ecfcdc194"
+content-hash = "70b9a3b82c7f0485fbfe1874d3926a8fb65cbc64a774b23d8d89a8fc5df260d9"

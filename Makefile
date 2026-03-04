@@ -3,8 +3,9 @@ PYTHON=poetry run python
 PYTEST=poetry run pytest
 DOCKER_IMAGE=cr.xsenth.com/neosenth/vihi-ai-service
 DATABASE_URL?=postgresql://vihi:vihi123@localhost:5432/vihi_ai?sslmode=disable
+SDK_REPO=https://git.xsenth.com/neosenth/vihi-gen-python.git
 
-.PHONY: all run test test-cover clean help deps lint fmt \
+.PHONY: all run update-sdk update-and-run test test-cover clean help deps lint fmt \
         migrate-up migrate-down migrate-status \
         docker-build tag tag-patch tag-minor tag-major
 
@@ -13,6 +14,19 @@ all: help
 run: ## Run the service locally
 	@echo "Starting $(APP_NAME)..."
 	$(PYTHON) -m app.main
+
+update-sdk: ## Update the VIHI Gen-Python SDK (vihi-api) to the latest version
+	@echo "Fetching latest vihi-gen-python tag..."
+	@LATEST=$$(git ls-remote --tags "$(SDK_REPO)" 2>/dev/null | sed 's|.*refs/tags/||' | grep -v '\^{}' | sort -V | tail -1); \
+	if [ -z "$$LATEST" ]; then echo "Error: Could not fetch latest tag from $(SDK_REPO)"; exit 1; fi; \
+	echo "Latest tag: $$LATEST"; \
+	sed -i.bak "s|@v[0-9][0-9.]*|@$$LATEST|" pyproject.toml && rm -f pyproject.toml.bak; \
+	echo "Updating vihi-api SDK..."; \
+	poetry lock; \
+	poetry install; \
+	echo "SDK updated successfully."
+
+update-and-run: update-sdk run ## Update the SDK and then run the service
 
 deps: ## Install dependencies
 	@echo "Installing dependencies..."
@@ -56,7 +70,7 @@ help: ## Show this help message
 	@echo "Usage: make [target]"
 	@echo ""
 	@echo "Build & Run:"
-	@grep -E '^(run|deps|test|test-cover|lint|fmt|clean):.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
+	@grep -E '^(run|update-sdk|update-and-run|deps|test|test-cover|lint|fmt|clean):.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
 	@echo ""
 	@echo "Migrations:"
 	@grep -E '^migrate-[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
