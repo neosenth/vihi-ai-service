@@ -63,10 +63,11 @@ class S3Config:
 
 
 @dataclass
-class KafkaConfig:
-    brokers: list[str] = field(default_factory=lambda: ["localhost:9092"])
-    topic_events: str = "vihi.ai.analysis.events.v1"
-    topic_dlq: str = "vihi.ai.analysis.dlq.v1"
+class NatsConfig:
+    servers: str = "nats://localhost:4222"
+    auth_token: str = ""
+    subject_ai_events: str = "vihi.ai.analysis.events.v1"
+    subject_ai_dlq: str = "vihi.ai.analysis.dlq.v1"
 
 
 @dataclass
@@ -82,7 +83,7 @@ class Config:
     database: DatabaseConfig
     redis: RedisConfig
     s3: S3Config
-    kafka: KafkaConfig
+    nats: NatsConfig
     service: ServiceConfig
 
 
@@ -97,7 +98,6 @@ def load_config() -> Config:
         sslmode = _env("DB_SSLMODE", "disable")
         db_url = f"postgresql://{user}:{password}@{host}:{port}/{db_name}?sslmode={sslmode}"
 
-    brokers = [b.strip() for b in _env("KAFKA_BROKERS", "localhost:9092").split(",") if b.strip()]
     cfg = Config(
         server=ServerConfig(
             host=_env("SERVER_HOST", "0.0.0.0"),
@@ -129,10 +129,11 @@ def load_config() -> Config:
             media_cdn_domain=_env("MEDIA_CDN_DOMAIN", ""),
             media_cdn_auth_secret=_env("MEDIA_CDN_AUTH_SECRET", ""),
         ),
-        kafka=KafkaConfig(
-            brokers=brokers,
-            topic_events=_env("KAFKA_TOPIC_AI_EVENTS", "vihi.ai.analysis.events.v1"),
-            topic_dlq=_env("KAFKA_TOPIC_AI_DLQ", "vihi.ai.analysis.dlq.v1"),
+        nats=NatsConfig(
+            servers=_env("NATS_SERVERS", "nats://localhost:4222"),
+            auth_token=_env("NATS_AUTH_TOKEN", ""),
+            subject_ai_events=_env("NATS_SUBJECT_AI_EVENTS", "vihi.ai.analysis.events.v1"),
+            subject_ai_dlq=_env("NATS_SUBJECT_AI_DLQ", "vihi.ai.analysis.dlq.v1"),
         ),
         service=ServiceConfig(
             max_video_size=_env_int("MAX_VIDEO_SIZE", 500 * 1024 * 1024),
@@ -152,5 +153,11 @@ def _validate(cfg: Config) -> None:
         raise ValueError("S3_SECRET_ACCESS_KEY is required")
     if not cfg.s3.media_bucket:
         raise ValueError("S3_MEDIA_BUCKET is required")
-    if not cfg.kafka.brokers:
-        raise ValueError("KAFKA_BROKERS is required")
+    if not cfg.nats.servers:
+        raise ValueError("NATS_SERVERS is required")
+    if not cfg.nats.auth_token:
+        raise ValueError("NATS_AUTH_TOKEN is required")
+    if not cfg.nats.subject_ai_events:
+        raise ValueError("NATS_SUBJECT_AI_EVENTS is required")
+    if not cfg.nats.subject_ai_dlq:
+        raise ValueError("NATS_SUBJECT_AI_DLQ is required")

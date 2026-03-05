@@ -42,7 +42,7 @@ async def health(_: object) -> PlainTextResponse:
 
 
 async def ready(_: object) -> PlainTextResponse:
-    # If DB/Kafka startup failed, process would fail before serving.
+    # If DB/NATS startup failed, process would fail before serving.
     return PlainTextResponse("Ready", status_code=200)
 
 

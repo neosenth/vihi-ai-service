@@ -1,4 +1,4 @@
-"""Job orchestration and Kafka dispatch for AI analysis."""
+"""Job orchestration and NATS dispatch for AI analysis."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from aiokafka import AIOKafkaProducer
+from nats.aio.client import Client as NATS
+from nats.js.client import JetStreamContext
 
 from app.config import Config
 from app.repository.job_repository import JobRepository
@@ -16,18 +17,19 @@ class JobService:
     def __init__(self, cfg: Config, repo: JobRepository):
         self._cfg = cfg
         self._repo = repo
-        self._producer: AIOKafkaProducer | None = None
+        self._nc: NATS | None = None
+        self._js: JetStreamContext | None = None
 
     async def start(self) -> None:
-        self._producer = AIOKafkaProducer(
-            bootstrap_servers=self._cfg.kafka.brokers,
-            value_serializer=lambda v: json.dumps(v).encode("utf-8"),
-        )
-        await self._producer.start()
+        self._nc = NATS()
+        nats_servers = [s.strip() for s in self._cfg.nats.servers.split(",") if s.strip()]
+        await self._nc.connect(servers=nats_servers, token=self._cfg.nats.auth_token)
+        self._js = self._nc.jetstream()
 
     async def stop(self) -> None:
-        if self._producer:
-            await self._producer.stop()
+        if self._nc and self._nc.is_connected:
+            await self._nc.drain()
+            await self._nc.close()
 
     async def submit_job(
         self,
@@ -81,7 +83,7 @@ class JobService:
         return [self._record_to_dict(r) for r in rows], total
 
     async def _publish_submitted(self, row: dict) -> None:
-        if not self._producer:
+        if not self._js:
             return
         event = {
             "specversion": "1.0",
@@ -91,7 +93,7 @@ class JobService:
             "time": datetime.now(timezone.utc).isoformat(),
             "data": row,
         }
-        await self._producer.send_and_wait(self._cfg.kafka.topic_events, event)
+        await self._js.publish(self._cfg.nats.subject_ai_events, json.dumps(event).encode("utf-8"))
 
     @staticmethod
     def _record_to_dict(rec) -> dict:
