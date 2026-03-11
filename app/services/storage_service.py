@@ -37,7 +37,7 @@ class StorageService:
     def initiate_upload(self, user_id: str, filename: str, content_type: str, file_size: int) -> dict:
         ext = _sanitize_filename(filename)
         analysis_id = str(uuid4())
-        s3_key = f"ai/{user_id}/{analysis_id}/source/original{ext}"
+        s3_key = f"ai/job-post/{user_id}/{analysis_id}/source/original{ext}"
         expires = self._cfg.s3.upload_expiry_seconds
         expires_at = int((datetime.now(timezone.utc) + timedelta(seconds=expires)).timestamp())
 

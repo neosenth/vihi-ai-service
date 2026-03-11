@@ -21,10 +21,10 @@ ConnectRPC API for asynchronous Gemini-based video task analysis.
 ## Key Endpoints
 
 - ConnectRPC:
-  - `ai.v1.AIService/InitiateVideoAnalysisUpload`
-  - `ai.v1.AIService/SubmitVideoAnalysis`
-  - `ai.v1.AIService/GetVideoAnalysisJob`
-  - `ai.v1.AIService/ListMyVideoAnalysisJobs`
+- `ai.v1.AIService/InitiateJobPostVideoAnalysisUpload`
+- `ai.v1.AIService/SubmitJobPostVideoAnalysis`
+- `ai.v1.AIService/GetJobPostVideoAnalysisJob`
+- `ai.v1.AIService/ListMyJobPostVideoAnalysisJobs`
 - Health:
   - `GET /health`
   - `GET /ready`
@@ -32,4 +32,4 @@ ConnectRPC API for asynchronous Gemini-based video task analysis.
 ## Notes
 
 - Authentication relies on gateway headers (`X-User-ID`, `X-Authenticated=true`).
-- Object ownership is enforced by key prefix: `ai/{user_id}/...`.
+- Object ownership is enforced by key prefix: `ai/job-post/{user_id}/...`.

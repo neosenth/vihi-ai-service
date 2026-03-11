@@ -118,6 +118,8 @@ class JobService:
             "deduplicated": bool(rec["deduplicated"]),
             "error_message": rec["error_message"] or "",
             "result_json": rec["result_json"],
+            "location_latitude": float(rec["location_latitude"]) if rec.get("location_latitude") is not None else None,
+            "location_longitude": float(rec["location_longitude"]) if rec.get("location_longitude") is not None else None,
             "created_at": int(rec["created_at"].timestamp()) if rec["created_at"] else 0,
             "updated_at": int(rec["updated_at"].timestamp()) if rec["updated_at"] else 0,
             "started_at": int(rec["started_at"].timestamp()) if rec["started_at"] else 0,

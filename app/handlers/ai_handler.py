@@ -40,11 +40,11 @@ class AIHandler(AIService):
         self._storage = storage
         self._jobs = jobs
 
-    async def initiate_video_analysis_upload(
+    async def initiate_job_post_video_analysis_upload(
         self,
-        request: ai_pb2.InitiateVideoAnalysisUploadRequest,
+        request: ai_pb2.InitiateJobPostVideoAnalysisUploadRequest,
         ctx: RequestContext,
-    ) -> ai_pb2.InitiateVideoAnalysisUploadResponse:
+    ) -> ai_pb2.InitiateJobPostVideoAnalysisUploadResponse:
         user_id = _require_user_id(ctx)
         if request.content_type not in self._cfg.service.supported_content_types:
             raise ConnectError(Code.INVALID_ARGUMENT, "unsupported content type")
@@ -59,7 +59,7 @@ class AIHandler(AIService):
             request.file_size,
         )
 
-        resp = ai_pb2.InitiateVideoAnalysisUploadResponse(
+        resp = ai_pb2.InitiateJobPostVideoAnalysisUploadResponse(
             upload_session_id=payload["upload_session_id"],
             upload_url=payload["upload_url"],
             upload_id=payload["upload_id"],
@@ -80,13 +80,13 @@ class AIHandler(AIService):
             )
         return resp
 
-    async def submit_video_analysis(
+    async def submit_job_post_video_analysis(
         self,
-        request: ai_pb2.SubmitVideoAnalysisRequest,
+        request: ai_pb2.SubmitJobPostVideoAnalysisRequest,
         ctx: RequestContext,
-    ) -> ai_pb2.SubmitVideoAnalysisResponse:
+    ) -> ai_pb2.SubmitJobPostVideoAnalysisResponse:
         user_id = _require_user_id(ctx)
-        if ".." in request.s3_key or not request.s3_key.startswith(f"ai/{user_id}/"):
+        if ".." in request.s3_key or not request.s3_key.startswith(f"ai/job-post/{user_id}/"):
             raise ConnectError(Code.PERMISSION_DENIED, "invalid object ownership")
 
         if request.upload_id and request.parts:
@@ -114,29 +114,29 @@ class AIHandler(AIService):
             location_latitude=request.location_latitude,
             location_longitude=request.location_longitude,
         )
-        return ai_pb2.SubmitVideoAnalysisResponse(
+        return ai_pb2.SubmitJobPostVideoAnalysisResponse(
             job=_to_proto_job(row),
             deduplicated=deduped,
         )
 
-    async def get_video_analysis_job(
+    async def get_job_post_video_analysis_job(
         self,
-        request: ai_pb2.GetVideoAnalysisJobRequest,
+        request: ai_pb2.GetJobPostVideoAnalysisJobRequest,
         ctx: RequestContext,
-    ) -> ai_pb2.GetVideoAnalysisJobResponse:
+    ) -> ai_pb2.GetJobPostVideoAnalysisJobResponse:
         user_id = _require_user_id(ctx)
         row = await self._jobs.get_job(request.job_id)
         if not row:
             raise ConnectError(Code.NOT_FOUND, "job not found")
         if row["user_id"] != user_id:
             raise ConnectError(Code.PERMISSION_DENIED, "access denied")
-        return ai_pb2.GetVideoAnalysisJobResponse(job=_to_proto_job(row))
+        return ai_pb2.GetJobPostVideoAnalysisJobResponse(job=_to_proto_job(row))
 
-    async def list_my_video_analysis_jobs(
+    async def list_my_job_post_video_analysis_jobs(
         self,
-        request: ai_pb2.ListMyVideoAnalysisJobsRequest,
+        request: ai_pb2.ListMyJobPostVideoAnalysisJobsRequest,
         ctx: RequestContext,
-    ) -> ai_pb2.ListMyVideoAnalysisJobsResponse:
+    ) -> ai_pb2.ListMyJobPostVideoAnalysisJobsResponse:
         user_id = _require_user_id(ctx)
         page = request.pagination.page or 1
         page_size = request.pagination.page_size or 20
@@ -145,7 +145,7 @@ class AIHandler(AIService):
             status = _status_to_db(request.status_filter)
         rows, total = await self._jobs.list_jobs(user_id, status, page, page_size)
         total_pages = (total + page_size - 1) // page_size if page_size > 0 else 1
-        resp = ai_pb2.ListMyVideoAnalysisJobsResponse(
+        resp = ai_pb2.ListMyJobPostVideoAnalysisJobsResponse(
             pagination=pagination_pb2.PaginationResponse(
                 page=page,
                 page_size=page_size,
@@ -162,28 +162,28 @@ class AIHandler(AIService):
 
 def _status_to_db(status: int) -> str | None:
     mapping = {
-        ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_QUEUED: "queued",
-        ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_PROCESSING: "processing",
-        ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_SUCCEEDED: "succeeded",
-        ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_FAILED: "failed",
-        ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_CANCELLED: "cancelled",
+        ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_QUEUED: "queued",
+        ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_PROCESSING: "processing",
+        ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_SUCCEEDED: "succeeded",
+        ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_FAILED: "failed",
+        ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_CANCELLED: "cancelled",
     }
     return mapping.get(status)
 
 
 def _status_to_proto(status: str) -> int:
     mapping = {
-        "queued": ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_QUEUED,
-        "processing": ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_PROCESSING,
-        "succeeded": ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_SUCCEEDED,
-        "failed": ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_FAILED,
-        "cancelled": ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_CANCELLED,
+        "queued": ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_QUEUED,
+        "processing": ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_PROCESSING,
+        "succeeded": ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_SUCCEEDED,
+        "failed": ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_FAILED,
+        "cancelled": ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_CANCELLED,
     }
-    return mapping.get(status, ai_pb2.VIDEO_ANALYSIS_JOB_STATUS_UNSPECIFIED)
+    return mapping.get(status, ai_pb2.JOB_POST_VIDEO_ANALYSIS_JOB_STATUS_UNSPECIFIED)
 
 
-def _to_proto_job(row: dict) -> ai_pb2.VideoAnalysisJob:
-    job = ai_pb2.VideoAnalysisJob(
+def _to_proto_job(row: dict) -> ai_pb2.JobPostVideoAnalysisJob:
+    job = ai_pb2.JobPostVideoAnalysisJob(
         id=row["id"],
         user_id=row["user_id"],
         status=_status_to_proto(row["status"]),
@@ -214,7 +214,7 @@ def _to_proto_job(row: dict) -> ai_pb2.VideoAnalysisJob:
                 category=result.get("category", ""),
                 title=result.get("title", ""),
                 description=result.get("description", ""),
-                estimated_price=int(result.get("estimated_price", 0)),
+                estimated_price=int(result.get("estimated_price", result.get("predicted_price", 0))),
                 currency=result.get("currency", "INR"),
                 tags=tags,
                 jobsite=jobsite,
