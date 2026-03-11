@@ -16,50 +16,11 @@ from app.services.storage_service import StorageService
 
 
 def _header_get(ctx: RequestContext, key: str) -> str:
-    target = key.lower()
-
-    def _to_text(value) -> str:
-        if value is None:
-            return ""
-        if isinstance(value, bytes):
-            return value.decode("utf-8", errors="ignore")
-        return str(value)
-
-    def _first(value) -> str:
-        if isinstance(value, (list, tuple)):
-            return _to_text(value[0]) if value else ""
-        return _to_text(value)
-
-    for candidate in ("metadata", "headers", "request_headers", "request"):
-        data = getattr(ctx, candidate, None)
-        if data is None:
-            continue
-        if candidate == "request":
-            data = getattr(data, "headers", None)
-            if data is None:
-                continue
-
-        # Fast path for mapping-like header containers.
-        if isinstance(data, dict) or hasattr(data, "get"):
-            for lookup in (key, key.lower(), key.upper(), key.encode("utf-8"), key.lower().encode("utf-8")):
-                try:
-                    val = data.get(lookup)  # type: ignore[call-arg]
-                except Exception:
-                    val = None
-                if val:
-                    return _first(val)
-
-        # Fallback path for containers that don't support canonical lookups.
-        if hasattr(data, "items"):
-            try:
-                items = data.items()
-            except Exception:
-                items = []
-            for raw_name, raw_val in items:
-                name = _to_text(raw_name).lower()
-                if name == target:
-                    return _first(raw_val)
-    return ""
+    headers = ctx.request_headers()
+    val = headers.get(key, "")
+    if isinstance(val, bytes):
+        return val.decode("utf-8", errors="ignore")
+    return str(val) if val else ""
 
 
 def _require_user_id(ctx: RequestContext) -> str:
