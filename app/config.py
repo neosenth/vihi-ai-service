@@ -40,15 +40,6 @@ class DatabaseConfig:
 
 
 @dataclass
-class RedisConfig:
-    mode: str = "standalone"
-    addr: str = "localhost:6379"
-    password: str = ""
-    db: int = 0
-    key_prefix: str = "ai-service"
-
-
-@dataclass
 class S3Config:
     endpoint: str = ""
     region: str = "us-east-1"
@@ -81,7 +72,6 @@ class ServiceConfig:
 class Config:
     server: ServerConfig
     database: DatabaseConfig
-    redis: RedisConfig
     s3: S3Config
     nats: NatsConfig
     service: ServiceConfig
@@ -109,13 +99,6 @@ def load_config() -> Config:
             url=db_url,
             max_pool_size=_env_int("DB_MAX_OPEN_CONNS", 20),
             min_pool_size=_env_int("DB_MIN_OPEN_CONNS", 2),
-        ),
-        redis=RedisConfig(
-            mode=_env("REDIS_MODE", "standalone"),
-            addr=_env("REDIS_ADDR", "localhost:6379"),
-            password=_env("REDIS_PASSWORD", ""),
-            db=_env_int("REDIS_DB", 0),
-            key_prefix=_env("REDIS_KEY_PREFIX", "ai-service"),
         ),
         s3=S3Config(
             endpoint=_env("S3_ENDPOINT", ""),

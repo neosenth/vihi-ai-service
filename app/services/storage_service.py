@@ -4,11 +4,23 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 import boto3
 
 from app.config import Config
+
+# Disallow path traversal, separators, and control chars in filenames
+_FILENAME_UNSAFE = re.compile(r"\.\.|[\x00-\x1f\\/]")
+
+
+def _sanitize_filename(filename: str) -> str:
+    """Extract safe extension from filename. Rejects path traversal and control chars."""
+    if not filename or _FILENAME_UNSAFE.search(filename):
+        return ".mp4"
+    ext = os.path.splitext(filename)[1]
+    return ext if ext and len(ext) <= 10 else ".mp4"
 
 
 class StorageService:
@@ -23,7 +35,7 @@ class StorageService:
         )
 
     def initiate_upload(self, user_id: str, filename: str, content_type: str, file_size: int) -> dict:
-        ext = os.path.splitext(filename)[1] or ".mp4"
+        ext = _sanitize_filename(filename)
         analysis_id = str(uuid4())
         s3_key = f"ai/{user_id}/{analysis_id}/source/original{ext}"
         expires = self._cfg.s3.upload_expiry_seconds

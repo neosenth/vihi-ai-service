@@ -85,8 +85,7 @@ class AIHandler(AIService):
         ctx: RequestContext,
     ) -> ai_pb2.SubmitVideoAnalysisResponse:
         user_id = _require_user_id(ctx)
-        expected_prefix = f"ai/{user_id}/"
-        if not request.s3_key.startswith(expected_prefix):
+        if ".." in request.s3_key or not request.s3_key.startswith(f"ai/{user_id}/"):
             raise ConnectError(Code.PERMISSION_DENIED, "invalid object ownership")
 
         if request.upload_id and request.parts:
