@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from connectrpc.code import Code
 from connectrpc.errors import ConnectError
 from connectrpc.request import RequestContext
@@ -48,11 +50,12 @@ class AIHandler(AIService):
         if request.file_size <= 0 or request.file_size > self._cfg.service.max_video_size:
             raise ConnectError(Code.INVALID_ARGUMENT, "invalid file size")
 
-        payload = self._storage.initiate_upload(
-            user_id=user_id,
-            filename=request.filename,
-            content_type=request.content_type,
-            file_size=request.file_size,
+        payload = await asyncio.to_thread(
+            self._storage.initiate_upload,
+            user_id,
+            request.filename,
+            request.content_type,
+            request.file_size,
         )
 
         resp = ai_pb2.InitiateVideoAnalysisUploadResponse(
@@ -87,13 +90,19 @@ class AIHandler(AIService):
             raise ConnectError(Code.PERMISSION_DENIED, "invalid object ownership")
 
         if request.upload_id and request.parts:
-            self._storage.complete_multipart(
-                bucket=request.s3_bucket,
-                key=request.s3_key,
-                upload_id=request.upload_id,
-                parts=[{"part_number": p.part_number, "etag": p.etag} for p in request.parts],
+            parts_list = [{"part_number": p.part_number, "etag": p.etag} for p in request.parts]
+            await asyncio.to_thread(
+                self._storage.complete_multipart,
+                request.s3_bucket,
+                request.s3_key,
+                request.upload_id,
+                parts_list,
             )
-        self._storage.head_object(request.s3_bucket, request.s3_key)
+        await asyncio.to_thread(
+            self._storage.head_object,
+            request.s3_bucket,
+            request.s3_key,
+        )
 
         row, deduped = await self._jobs.submit_job(
             user_id=user_id,
