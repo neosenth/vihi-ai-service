@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from connectrpc.code import Code
 from connectrpc.errors import ConnectError
@@ -197,6 +198,11 @@ def _to_proto_job(row: dict) -> ai_pb2.VideoAnalysisJob:
         completed_at=row["completed_at"],
     )
     result = row.get("result_json")
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except json.JSONDecodeError:
+            result = None
     if isinstance(result, dict):
         tags = result.get("tags", [])
         if isinstance(tags, str):
