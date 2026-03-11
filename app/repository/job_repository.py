@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncpg
 from typing import Any
+from uuid import uuid4
 
 
 class JobRepository:
@@ -140,6 +141,61 @@ class JobRepository:
                 s3_bucket,
                 s3_key,
             )
+
+    async def submit_job_atomic(
+        self,
+        *,
+        user_id: str,
+        s3_bucket: str,
+        s3_key: str,
+        upload_session_id: str,
+        client_request_id: str,
+        force_rerun: bool,
+        location_latitude: float | None,
+        location_longitude: float | None,
+    ) -> tuple[asyncpg.Record | None, bool]:
+        """Run find_latest, insert, and get_job on a single connection to avoid asyncpg
+        'another operation is in progress' errors from connection reuse.
+        Returns (existing_or_inserted_row, deduplicated).
+        """
+        assert self._pool is not None
+        async with self._pool.acquire() as conn:
+            existing = await conn.fetchrow(
+                """
+                SELECT * FROM ai_analysis_jobs
+                WHERE user_id = $1 AND s3_bucket = $2 AND s3_key = $3
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                user_id,
+                s3_bucket,
+                s3_key,
+            )
+            if existing and not force_rerun:
+                return existing, True
+
+            job_id = str(uuid4())
+            await conn.execute(
+                """
+                INSERT INTO ai_analysis_jobs(
+                    id, user_id, status, s3_bucket, s3_key, upload_session_id, client_request_id,
+                    deduplicated, force_rerun, location_latitude, location_longitude
+                ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                """,
+                job_id,
+                user_id,
+                "queued",
+                s3_bucket,
+                s3_key,
+                upload_session_id,
+                client_request_id,
+                False,
+                force_rerun,
+                location_latitude,
+                location_longitude,
+            )
+            inserted = await conn.fetchrow("SELECT * FROM ai_analysis_jobs WHERE id = $1", job_id)
+            return inserted, False
 
     async def mark_processing(self, job_id: str) -> None:
         assert self._pool is not None

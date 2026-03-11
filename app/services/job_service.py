@@ -43,28 +43,20 @@ class JobService:
         location_latitude: float,
         location_longitude: float,
     ) -> tuple[dict, bool]:
-        existing = await self._repo.find_latest_by_source(user_id, s3_bucket, s3_key)
-        if existing and not force_rerun:
-            return self._record_to_dict(existing), True
-
-        job_id = str(uuid4())
-        row = {
-            "id": job_id,
-            "user_id": user_id,
-            "status": "queued",
-            "s3_bucket": s3_bucket,
-            "s3_key": s3_key,
-            "upload_session_id": upload_session_id,
-            "client_request_id": client_request_id,
-            "deduplicated": False,
-            "force_rerun": force_rerun,
-            "location_latitude": location_latitude if location_latitude is not None else None,
-            "location_longitude": location_longitude if location_longitude is not None else None,
-        }
-        await self._repo.insert_job(row)
-        await self._publish_submitted(row)
-        inserted = await self._repo.get_job(job_id)
-        return self._record_to_dict(inserted), False
+        rec, deduped = await self._repo.submit_job_atomic(
+            user_id=user_id,
+            s3_bucket=s3_bucket,
+            s3_key=s3_key,
+            upload_session_id=upload_session_id,
+            client_request_id=client_request_id,
+            force_rerun=force_rerun,
+            location_latitude=location_latitude if location_latitude else None,
+            location_longitude=location_longitude if location_longitude else None,
+        )
+        row = self._record_to_dict(rec)
+        if not deduped:
+            await self._publish_submitted(row)
+        return row, deduped
 
     async def get_job(self, job_id: str) -> dict | None:
         row = await self._repo.get_job(job_id)
