@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import asyncpg
 from typing import Any
 from uuid import uuid4
+
+
+async def _init_connection(conn: asyncpg.Connection) -> None:
+    """Register JSONB codec so result_json is returned as dict, not string."""
+    await conn.set_type_codec(
+        "jsonb",
+        encoder=json.dumps,
+        decoder=json.loads,
+        schema="pg_catalog",
+    )
 
 
 class JobRepository:
@@ -19,6 +30,7 @@ class JobRepository:
             dsn=self._dsn,
             min_size=self._min_size,
             max_size=self._max_size,
+            init=_init_connection,
         )
 
     async def close(self) -> None:
