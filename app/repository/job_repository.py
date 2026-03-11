@@ -154,12 +154,12 @@ class JobRepository:
         location_latitude: float | None,
         location_longitude: float | None,
     ) -> tuple[asyncpg.Record | None, bool]:
-        """Run find_latest, insert, and get_job on a single connection to avoid asyncpg
-        'another operation is in progress' errors from connection reuse.
+        """Run find_latest, insert, and get_job on a fresh connection (not from pool)
+        to avoid asyncpg 'another operation is in progress' errors from connection reuse.
         Returns (existing_or_inserted_row, deduplicated).
         """
-        assert self._pool is not None
-        async with self._pool.acquire() as conn:
+        conn = await asyncpg.connect(dsn=self._dsn)
+        try:
             existing = await conn.fetchrow(
                 """
                 SELECT * FROM ai_analysis_jobs
@@ -196,6 +196,8 @@ class JobRepository:
             )
             inserted = await conn.fetchrow("SELECT * FROM ai_analysis_jobs WHERE id = $1", job_id)
             return inserted, False
+        finally:
+            await conn.close()
 
     async def mark_processing(self, job_id: str) -> None:
         assert self._pool is not None
