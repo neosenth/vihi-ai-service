@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -85,7 +87,24 @@ class JobService:
             "time": datetime.now(timezone.utc).isoformat(),
             "data": row,
         }
-        await self._js.publish(self._cfg.nats.subject_ai_events, json.dumps(event).encode("utf-8"))
+        payload = json.dumps(event).encode("utf-8")
+        subject = self._cfg.nats.subject_ai_events
+        last_err: Exception | None = None
+        for attempt in range(1, 4):
+            try:
+                await asyncio.wait_for(
+                    self._js.publish(subject, payload),
+                    timeout=15.0,
+                )
+                return
+            except (asyncio.TimeoutError, Exception) as e:
+                last_err = e
+                if attempt < 3:
+                    await asyncio.sleep(1.0 * attempt)
+        logging.getLogger(__name__).warning(
+            "NATS publish failed after 3 attempts: %s", last_err, exc_info=True
+        )
+        raise last_err
 
     @staticmethod
     def _record_to_dict(rec) -> dict:

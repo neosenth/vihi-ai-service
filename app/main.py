@@ -67,12 +67,15 @@ async def shutdown() -> None:
     await repo.close()
 
 
-if __name__ == "__main__":
+async def _main() -> None:
+    await initialize()
     try:
-        asyncio.run(initialize())
         hc = HypercornConfig()
         hc.bind = [f"{cfg.server.host}:{cfg.server.port}"]
-        # Hypercorn supports h2c (HTTP/2 cleartext) on normal binds.
-        asyncio.run(serve(app, hc))
+        await serve(app, hc)
     finally:
-        asyncio.run(shutdown())
+        await shutdown()
+
+
+if __name__ == "__main__":
+    asyncio.run(_main())
