@@ -7,7 +7,7 @@ authors = [
 ]
 requires-python = ">=3.12,<4.0"
 dependencies = [
-    "vihi-api @ git+https://git.xsenth.com/neosenth/vihi-gen-python.git@v0.0.83",
+    "vihi-api @ git+https://git.xsenth.com/neosenth/vihi-gen-python.git@v0.0.118",
     "protobuf>=5.26.0",
     "connect-python>=0.8.0",
     "uvicorn>=0.40.0",
