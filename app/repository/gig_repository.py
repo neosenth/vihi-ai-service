@@ -37,6 +37,11 @@ class GigRepository:
         if self._pool:
             await self._pool.close()
 
+    async def ping(self) -> None:
+        assert self._pool is not None
+        async with self._pool.acquire() as conn:
+            await conn.execute("SELECT 1")
+
     async def get_gig(self, gig_id: str) -> asyncpg.Record | None:
         assert self._pool is not None
         async with self._pool.acquire() as conn:

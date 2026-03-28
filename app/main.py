@@ -9,7 +9,7 @@ from ai.v1.ai_connect import AIServiceASGIApplication
 from hypercorn.asyncio import serve
 from hypercorn.config import Config as HypercornConfig
 from starlette.applications import Starlette
-from starlette.responses import PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Mount, Route
 
 from app.config import load_config
@@ -41,9 +41,20 @@ async def health(_: object) -> PlainTextResponse:
     return PlainTextResponse("OK", status_code=200)
 
 
-async def ready(_: object) -> PlainTextResponse:
-    # If DB/NATS startup failed, process would fail before serving.
-    return PlainTextResponse("Ready", status_code=200)
+async def ready(_: object) -> JSONResponse:
+    checks = []
+    status_code = 200
+    try:
+        await repo.ping()
+        checks.append({"name": "database", "status": "ok"})
+    except Exception as exc:
+        checks.append({"name": "database", "status": "fail", "detail": str(exc)})
+        status_code = 503
+    body = {
+        "status": "ok" if status_code == 200 else "fail",
+        "checks": checks,
+    }
+    return JSONResponse(body, status_code=status_code)
 
 
 app = Starlette(
