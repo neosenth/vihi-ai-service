@@ -12,6 +12,7 @@ COPY .netrc /root/.netrc
 RUN chmod 600 /root/.netrc
 
 COPY pyproject.toml poetry.lock* ./
+ARG POETRY_INSTALL_CACHE_BUST=2026-03-28-gig-ai
 RUN poetry config virtualenvs.create false && poetry install --no-root --only main
 
 FROM python:3.12-slim
