@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS ai_analysis_jobs (
+CREATE TABLE IF NOT EXISTS ai_analysis_gigs (
     id UUID PRIMARY KEY,
     user_id TEXT NOT NULL,
     status TEXT NOT NULL,
@@ -18,11 +18,11 @@ CREATE TABLE IF NOT EXISTS ai_analysis_jobs (
     completed_at TIMESTAMPTZ
 );
 
-CREATE INDEX IF NOT EXISTS idx_ai_jobs_user_created
-ON ai_analysis_jobs(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_gigs_user_created
+ON ai_analysis_gigs(user_id, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_ai_jobs_status_created
-ON ai_analysis_jobs(status, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_ai_gigs_status_created
+ON ai_analysis_gigs(status, created_at ASC);
 
-CREATE INDEX IF NOT EXISTS idx_ai_jobs_s3
-ON ai_analysis_jobs(user_id, s3_bucket, s3_key, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_gigs_s3
+ON ai_analysis_gigs(user_id, s3_bucket, s3_key, created_at DESC);

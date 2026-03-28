@@ -1,4 +1,4 @@
-"""Postgres persistence for AI jobs."""
+"""Postgres persistence for AI gigs."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ async def _init_connection(conn: asyncpg.Connection) -> None:
     )
 
 
-class JobRepository:
+class GigRepository:
     def __init__(self, dsn: str, min_size: int, max_size: int):
         self._dsn = dsn
         self._min_size = min_size
@@ -37,18 +37,18 @@ class JobRepository:
         if self._pool:
             await self._pool.close()
 
-    async def get_job(self, job_id: str) -> asyncpg.Record | None:
+    async def get_gig(self, gig_id: str) -> asyncpg.Record | None:
         assert self._pool is not None
         async with self._pool.acquire() as conn:
-            return await conn.fetchrow("SELECT * FROM ai_analysis_jobs WHERE id = $1", job_id)
+            return await conn.fetchrow("SELECT * FROM ai_analysis_gigs WHERE id = $1", gig_id)
 
-    async def list_jobs(self, user_id: str, status: str | None, limit: int, offset: int) -> list[asyncpg.Record]:
+    async def list_gigs(self, user_id: str, status: str | None, limit: int, offset: int) -> list[asyncpg.Record]:
         assert self._pool is not None
         async with self._pool.acquire() as conn:
             if status:
                 return await conn.fetch(
                     """
-                    SELECT * FROM ai_analysis_jobs
+                    SELECT * FROM ai_analysis_gigs
                     WHERE user_id = $1 AND status = $2
                     ORDER BY created_at DESC
                     LIMIT $3 OFFSET $4
@@ -60,7 +60,7 @@ class JobRepository:
                 )
             return await conn.fetch(
                 """
-                SELECT * FROM ai_analysis_jobs
+                SELECT * FROM ai_analysis_gigs
                 WHERE user_id = $1
                 ORDER BY created_at DESC
                 LIMIT $2 OFFSET $3
@@ -70,18 +70,18 @@ class JobRepository:
                 offset,
             )
 
-    async def count_jobs(self, user_id: str, status: str | None) -> int:
+    async def count_gigs(self, user_id: str, status: str | None) -> int:
         assert self._pool is not None
         async with self._pool.acquire() as conn:
             if status:
                 row = await conn.fetchrow(
-                    "SELECT COUNT(*) AS n FROM ai_analysis_jobs WHERE user_id = $1 AND status = $2",
+                    "SELECT COUNT(*) AS n FROM ai_analysis_gigs WHERE user_id = $1 AND status = $2",
                     user_id,
                     status,
                 )
             else:
                 row = await conn.fetchrow(
-                    "SELECT COUNT(*) AS n FROM ai_analysis_jobs WHERE user_id = $1",
+                    "SELECT COUNT(*) AS n FROM ai_analysis_gigs WHERE user_id = $1",
                     user_id,
                 )
             return int(row["n"] if row else 0)
@@ -91,7 +91,7 @@ class JobRepository:
         async with self._pool.acquire() as conn:
             return await conn.fetchrow(
                 """
-                SELECT * FROM ai_analysis_jobs
+                SELECT * FROM ai_analysis_gigs
                 WHERE user_id = $1 AND s3_bucket = $2 AND s3_key = $3
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -101,7 +101,7 @@ class JobRepository:
                 s3_key,
             )
 
-    async def submit_job_atomic(
+    async def submit_gig_atomic(
         self,
         *,
         user_id: str,
@@ -113,7 +113,7 @@ class JobRepository:
         location_latitude: float | None,
         location_longitude: float | None,
     ) -> tuple[asyncpg.Record | None, bool]:
-        """Run find_latest, insert, and get_job on a fresh connection (not from pool)
+        """Run find_latest, insert, and get_gig on a fresh connection (not from pool)
         to avoid asyncpg 'another operation is in progress' errors from connection reuse.
         Returns (existing_or_inserted_row, deduplicated).
         """
@@ -121,7 +121,7 @@ class JobRepository:
         try:
             existing = await conn.fetchrow(
                 """
-                SELECT * FROM ai_analysis_jobs
+                SELECT * FROM ai_analysis_gigs
                 WHERE user_id = $1 AND s3_bucket = $2 AND s3_key = $3
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -133,15 +133,15 @@ class JobRepository:
             if existing and not force_rerun:
                 return existing, True
 
-            job_id = str(uuid4())
+            gig_id = str(uuid4())
             await conn.execute(
                 """
-                INSERT INTO ai_analysis_jobs(
+                INSERT INTO ai_analysis_gigs(
                     id, user_id, status, s3_bucket, s3_key, upload_session_id, client_request_id,
                     deduplicated, force_rerun, location_latitude, location_longitude
                 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
                 """,
-                job_id,
+                gig_id,
                 user_id,
                 "queued",
                 s3_bucket,
@@ -153,7 +153,7 @@ class JobRepository:
                 location_latitude,
                 location_longitude,
             )
-            inserted = await conn.fetchrow("SELECT * FROM ai_analysis_jobs WHERE id = $1", job_id)
+            inserted = await conn.fetchrow("SELECT * FROM ai_analysis_gigs WHERE id = $1", gig_id)
             return inserted, False
         finally:
             await conn.close()

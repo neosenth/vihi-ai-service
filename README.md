@@ -5,9 +5,9 @@ ConnectRPC API for asynchronous Gemini-based video task analysis.
 ## Responsibilities
 
 - issue presigned upload URLs for video analysis input
-- create and track analysis jobs
+- create and track analysis gigs
 - publish CloudEvents (type `ai.analysis.submitted`) to `vihi.ai.analysis.events.v1`
-- expose polling/list APIs for job status and results
+- expose polling/list APIs for gig status and results
 
 ## Local Run
 
@@ -21,10 +21,10 @@ ConnectRPC API for asynchronous Gemini-based video task analysis.
 ## Key Endpoints
 
 - ConnectRPC:
-- `ai.v1.AIService/InitiateJobPostVideoAnalysisUpload`
-- `ai.v1.AIService/SubmitJobPostVideoAnalysis`
-- `ai.v1.AIService/GetJobPostVideoAnalysisJob`
-- `ai.v1.AIService/ListMyJobPostVideoAnalysisJobs`
+- `ai.v1.AIService/InitiateGigPostVideoAnalysisUpload`
+- `ai.v1.AIService/SubmitGigPostVideoAnalysis`
+- `ai.v1.AIService/GetGigPostVideoAnalysisGig`
+- `ai.v1.AIService/ListMyGigPostVideoAnalysisGigs`
 - Health:
   - `GET /health`
   - `GET /ready`
@@ -32,4 +32,4 @@ ConnectRPC API for asynchronous Gemini-based video task analysis.
 ## Notes
 
 - Authentication relies on gateway headers (`X-User-ID`, `X-Authenticated=true`).
-- Object ownership is enforced by key prefix: `ai/job-post/{user_id}/...`.
+- Object ownership is enforced by key prefix: `ai/gig-post/{user_id}/...`.

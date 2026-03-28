@@ -14,8 +14,8 @@ from starlette.routing import Mount, Route
 
 from app.config import load_config
 from app.handlers.ai_handler import AIHandler
-from app.repository.job_repository import JobRepository
-from app.services.job_service import JobService
+from app.repository.gig_repository import GigRepository
+from app.services.gig_service import GigService
 from app.services.storage_service import StorageService
 
 
@@ -26,14 +26,14 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-repo = JobRepository(
+repo = GigRepository(
     dsn=cfg.database.url,
     min_size=cfg.database.min_pool_size,
     max_size=cfg.database.max_pool_size,
 )
 storage = StorageService(cfg)
-jobs = JobService(cfg, repo)
-handler = AIHandler(cfg, storage, jobs)
+gigs = GigService(cfg, repo)
+handler = AIHandler(cfg, storage, gigs)
 connect_app = AIServiceASGIApplication(handler)
 
 
@@ -58,12 +58,12 @@ app = Starlette(
 async def initialize() -> None:
     logger.info("Initializing vihi-ai-service")
     await repo.connect()
-    await jobs.start()
+    await gigs.start()
     logger.info("vihi-ai-service initialized")
 
 
 async def shutdown() -> None:
-    await jobs.stop()
+    await gigs.stop()
     await repo.close()
 
 
