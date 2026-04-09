@@ -45,6 +45,11 @@ class GigService:
         location_latitude: float,
         location_longitude: float,
     ) -> tuple[dict, bool]:
+        normalized_latitude = None
+        normalized_longitude = None
+        if location_latitude != 0.0 or location_longitude != 0.0:
+            normalized_latitude = location_latitude
+            normalized_longitude = location_longitude
         rec, deduped = await self._repo.submit_gig_atomic(
             user_id=user_id,
             s3_bucket=s3_bucket,
@@ -52,8 +57,8 @@ class GigService:
             upload_session_id=upload_session_id,
             client_request_id=client_request_id,
             force_rerun=force_rerun,
-            location_latitude=location_latitude if location_latitude else None,
-            location_longitude=location_longitude if location_longitude else None,
+            location_latitude=normalized_latitude,
+            location_longitude=normalized_longitude,
         )
         row = self._record_to_dict(rec)
         if not deduped:

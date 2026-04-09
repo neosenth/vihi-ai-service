@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 from connectrpc.code import Code
 from connectrpc.errors import ConnectError
@@ -14,6 +13,7 @@ from ai.v1.ai_connect import AIService
 import common.v1.pagination_pb2 as pagination_pb2
 
 from app.config import Config
+from app.result_mapper import to_proto_gig
 from app.services.gig_service import GigService
 from app.services.storage_service import StorageService
 
@@ -115,7 +115,7 @@ class AIHandler(AIService):
             location_longitude=request.location_longitude,
         )
         return ai_pb2.SubmitGigPostVideoAnalysisResponse(
-            gig=_to_proto_gig(row),
+            gig=to_proto_gig(row),
             deduplicated=deduped,
         )
 
@@ -130,7 +130,7 @@ class AIHandler(AIService):
             raise ConnectError(Code.NOT_FOUND, "gig not found")
         if row["user_id"] != user_id:
             raise ConnectError(Code.PERMISSION_DENIED, "access denied")
-        return ai_pb2.GetGigPostVideoAnalysisGigResponse(gig=_to_proto_gig(row))
+        return ai_pb2.GetGigPostVideoAnalysisGigResponse(gig=to_proto_gig(row))
 
     async def list_my_gig_post_video_analysis_gigs(
         self,
@@ -156,7 +156,7 @@ class AIHandler(AIService):
             )
         )
         for row in rows:
-            resp.gigs.append(_to_proto_gig(row))
+            resp.gigs.append(to_proto_gig(row))
         return resp
 
 
@@ -169,87 +169,3 @@ def _status_to_db(status: int) -> str | None:
         ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_CANCELLED: "cancelled",
     }
     return mapping.get(status)
-
-
-def _status_to_proto(status: str) -> int:
-    mapping = {
-        "queued": ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_QUEUED,
-        "processing": ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_PROCESSING,
-        "succeeded": ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_SUCCEEDED,
-        "failed": ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_FAILED,
-        "cancelled": ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_CANCELLED,
-    }
-    return mapping.get(status, ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_UNSPECIFIED)
-
-
-def _to_proto_gig(row: dict) -> ai_pb2.GigPostVideoAnalysisGig:
-    gig = ai_pb2.GigPostVideoAnalysisGig(
-        id=row["id"],
-        user_id=row["user_id"],
-        status=_status_to_proto(row["status"]),
-        s3_bucket=row["s3_bucket"],
-        s3_key=row["s3_key"],
-        client_request_id=row["client_request_id"],
-        deduplicated=row["deduplicated"],
-        error_message=row["error_message"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-        started_at=row["started_at"],
-        completed_at=row["completed_at"],
-    )
-    result = row.get("result_json")
-    if isinstance(result, str):
-        try:
-            result = json.loads(result)
-        except json.JSONDecodeError:
-            result = None
-    if isinstance(result, dict):
-        tags = result.get("tags", [])
-        if isinstance(tags, str):
-            tags = [t.strip() for t in tags.split(",") if t.strip()]
-        gigsite = _gigsite_to_proto(result.get("gigsite"))
-        urgency = _urgency_to_proto(result.get("urgency"))
-        gig.result.CopyFrom(
-            ai_pb2.TaskAnalysisResult(
-                category=result.get("category", ""),
-                title=result.get("title", ""),
-                description=result.get("description", ""),
-                estimated_price=int(result.get("estimated_price", result.get("predicted_price", 0))),
-                currency=result.get("currency", "INR"),
-                tags=tags,
-                gigsite=gigsite,
-                estimated_duration=result.get("estimated_duration", ""),
-                urgency=urgency,
-            )
-        )
-    return gig
-
-
-def _gigsite_to_proto(value) -> int:
-    if isinstance(value, int):
-        return value
-    token = str(value or "").strip().upper()
-    mapping = {
-        "GIGSITE_ONSITE": ai_pb2.GIGSITE_ONSITE,
-        "ONSITE": ai_pb2.GIGSITE_ONSITE,
-        "GIGSITE_OFFSITE": ai_pb2.GIGSITE_OFFSITE,
-        "OFFSITE": ai_pb2.GIGSITE_OFFSITE,
-        "GIGSITE_HYBRID": ai_pb2.GIGSITE_HYBRID,
-        "HYBRID": ai_pb2.GIGSITE_HYBRID,
-    }
-    return mapping.get(token, ai_pb2.GIGSITE_UNSPECIFIED)
-
-
-def _urgency_to_proto(value) -> int:
-    if isinstance(value, int):
-        return value
-    token = str(value or "").strip().upper()
-    mapping = {
-        "URGENCY_URGENT": ai_pb2.URGENCY_URGENT,
-        "URGENT": ai_pb2.URGENCY_URGENT,
-        "URGENCY_HIGH_PRIORITY": ai_pb2.URGENCY_HIGH_PRIORITY,
-        "HIGH_PRIORITY": ai_pb2.URGENCY_HIGH_PRIORITY,
-        "URGENCY_REGULAR": ai_pb2.URGENCY_REGULAR,
-        "REGULAR": ai_pb2.URGENCY_REGULAR,
-    }
-    return mapping.get(token, ai_pb2.URGENCY_UNSPECIFIED)

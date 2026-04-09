@@ -64,7 +64,6 @@ class NatsConfig:
 @dataclass
 class ServiceConfig:
     max_video_size: int = 500 * 1024 * 1024
-    default_currency: str = "INR"
     supported_content_types: set[str] = field(default_factory=lambda: {"video/mp4", "video/quicktime"})
 
 
@@ -120,7 +119,6 @@ def load_config() -> Config:
         ),
         service=ServiceConfig(
             max_video_size=_env_int("MAX_VIDEO_SIZE", 500 * 1024 * 1024),
-            default_currency=_env("DEFAULT_CURRENCY", "INR").upper(),
         ),
     )
     _validate(cfg)
