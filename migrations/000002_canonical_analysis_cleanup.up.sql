@@ -9,7 +9,10 @@ WHERE status = 'succeeded'
   AND (
     result_json IS NULL
     OR jsonb_typeof(result_json) <> 'object'
-    OR jsonb_object_length(result_json) <> 9
+    OR (
+      SELECT COUNT(*)
+      FROM jsonb_object_keys(result_json)
+    ) <> 9
     OR NOT (
       result_json ? 'category'
       AND result_json ? 'title'
