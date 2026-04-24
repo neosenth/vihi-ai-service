@@ -1,0 +1,296 @@
+"""Gemini analysis logic for uploaded post media videos."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from io import BytesIO
+from os import PathLike
+
+from google import genai
+from google.genai import errors, types
+
+from app.analysis_contract import (
+    ANALYSIS_RESPONSE_SCHEMAS,
+    JOB_TYPE_GIG_POST,
+    JOB_TYPE_NORMAL_POST,
+    SUPPORTED_AUDIO_LOCALES,
+    validate_analysis_result,
+)
+from app.config import Config
+
+logger = logging.getLogger(__name__)
+
+
+class GeminiAnalyzer:
+    _POLL_ATTEMPTS: int = 30
+    _POLL_INTERVAL: float = 2.0
+    _VIDEO_MIME_MAP: dict[str, str] = {
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".mov": "video/quicktime",
+    }
+
+    def __init__(self, cfg: Config) -> None:
+        self._cfg = cfg
+        self._client = genai.Client(api_key=cfg.gemini.api_key)
+
+    async def analyze(
+        self,
+        video_bytes: bytes,
+        filename: str,
+        *,
+        job_type: str,
+        latitude: float | None,
+        longitude: float | None,
+    ) -> dict:
+        return await self._analyze_uploadable(
+            BytesIO(video_bytes),
+            filename,
+            job_type=job_type,
+            latitude=latitude,
+            longitude=longitude,
+        )
+
+    async def analyze_file(
+        self,
+        video_path: str | PathLike[str],
+        filename: str,
+        *,
+        job_type: str,
+        latitude: float | None,
+        longitude: float | None,
+    ) -> dict:
+        return await self._analyze_uploadable(
+            os.fspath(video_path),
+            filename,
+            job_type=job_type,
+            latitude=latitude,
+            longitude=longitude,
+        )
+
+    async def _analyze_uploadable(
+        self,
+        uploadable: object,
+        filename: str,
+        *,
+        job_type: str,
+        latitude: float | None,
+        longitude: float | None,
+    ) -> dict:
+        prompt = self._build_prompt(job_type, latitude, longitude)
+        schema = ANALYSIS_RESPONSE_SCHEMAS[job_type]
+        mime_type = self._mime_from_filename(filename)
+
+        size_hint = _uploadable_size(uploadable)
+        logger.debug("Uploading analysis video: %s (%s bytes)", filename, size_hint if size_hint >= 0 else "unknown")
+        uploaded = await asyncio.to_thread(
+            self._client.files.upload,
+            file=uploadable,
+            config=types.UploadFileConfig(mime_type=mime_type),
+        )
+
+        try:
+            current = await self._wait_for_active(uploaded.name)
+            try:
+                resp = await asyncio.to_thread(
+                    self._client.models.generate_content,
+                    model=self._cfg.gemini.model,
+                    contents=[current, prompt],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=schema,
+                    ),
+                )
+            except errors.APIError as exc:
+                logger.error(
+                    "Gemini generate_content failed code=%s status=%s message=%s",
+                    getattr(exc, "code", None),
+                    getattr(exc, "status", None),
+                    getattr(exc, "message", str(exc)),
+                )
+                raise
+
+            text = (resp.text or "").strip()
+            if not text:
+                raise ValueError("Gemini returned an empty JSON response")
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError as exc:
+                logger.error("Gemini returned invalid JSON: %r - %s", text[:200], exc)
+                raise ValueError("Gemini returned invalid JSON") from exc
+            return validate_analysis_result(parsed, job_type)
+        finally:
+            await self._delete_remote_file(uploaded.name)
+
+    async def _wait_for_active(self, file_name: str) -> object:
+        for attempt in range(self._POLL_ATTEMPTS):
+            current = await asyncio.to_thread(self._client.files.get, name=file_name)
+            state = str(current.state or "").upper()
+            if state.endswith("ACTIVE"):
+                logger.debug("File %s became ACTIVE after %d poll(s)", file_name, attempt + 1)
+                return current
+            if "FAILED" in state:
+                raise RuntimeError(f"Gemini file {file_name!r} entered FAILED state")
+            await asyncio.sleep(self._POLL_INTERVAL)
+        raise RuntimeError(
+            f"Gemini file {file_name!r} did not become ACTIVE after "
+            f"{self._POLL_ATTEMPTS * self._POLL_INTERVAL:.0f}s"
+        )
+
+    async def _delete_remote_file(self, file_name: str) -> None:
+        try:
+            await asyncio.to_thread(self._client.files.delete, name=file_name)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to delete remote Gemini file %s: %s", file_name, exc)
+
+    @staticmethod
+    def _mime_from_filename(filename: str) -> str:
+        ext = f".{filename.lower().rpartition('.')[2]}"
+        return GeminiAnalyzer._VIDEO_MIME_MAP.get(ext, "video/mp4")
+
+    @staticmethod
+    def _build_prompt(job_type: str, latitude: float | None, longitude: float | None) -> str:
+        if job_type == JOB_TYPE_GIG_POST:
+            return _build_gig_prompt(latitude, longitude)
+        if job_type == JOB_TYPE_NORMAL_POST:
+            return _build_normal_post_prompt(latitude, longitude)
+        raise ValueError("unsupported job_type")
+
+
+def _uploadable_size(uploadable: object) -> int:
+    if isinstance(uploadable, (str, os.PathLike)):
+        try:
+            return os.path.getsize(uploadable)
+        except OSError:
+            return -1
+    if isinstance(uploadable, BytesIO):
+        current = uploadable.tell()
+        uploadable.seek(0, os.SEEK_END)
+        size = uploadable.tell()
+        uploadable.seek(current)
+        return size
+    return -1
+
+
+def _locale_rules() -> str:
+    locales = ", ".join(SUPPORTED_AUDIO_LOCALES)
+    return f"""
+AUDIO LANGUAGE RULES:
+- Analyze the audio at normal 1x speed. Use spoken words as the primary signal.
+- audio_language.primary_locale must be one of: {locales}.
+- If no speech is present, set primary_locale to "", confidence to 0, speech_present to false, and alternatives to [].
+- If speech is present but uncertain, still choose the best supported locale and use a low confidence score.
+- alternatives may only contain supported locale codes and must not include primary_locale.
+- Mark is_mixed_language true when multiple spoken languages materially appear.
+""".strip()
+
+
+def _location_context(latitude: float | None, longitude: float | None) -> str:
+    lat = latitude if latitude is not None else 0.0
+    lng = longitude if longitude is not None else 0.0
+    return f"Latitude: {lat} | Longitude: {lng}"
+
+
+def _build_normal_post_prompt(latitude: float | None, longitude: float | None) -> str:
+    return f"""
+You are an expert AI assistant for VIHI normal video posts.
+Your job is to watch the uploaded analysis video and produce a helpful posting draft for a normal social post.
+
+Use both audio and visuals:
+- spoken words, tone, intent, and background context
+- visible activity, people, place, objects, and scene changes
+- on-screen text, signs, captions, products, or landmarks
+
+{_locale_rules()}
+
+LOCATION CONTEXT:
+{_location_context(latitude, longitude)}
+Use location only as context for understanding local language and scene; do not invent facts.
+
+NORMAL POST WRITING RULES:
+- suggested_description should sound like the user could post it directly.
+- Keep it natural, concise, and friendly.
+- Write suggested_description in the dominant spoken language/script when speech is present.
+- If there is no speech, use the dominant on-screen text language; otherwise use the most plausible locale from visual/location context.
+- hashtags should be short, relevant, and without '#'.
+- topics should be normalized content topics, not hashtags.
+- category should be 1-2 concise words.
+- Do not create a service/gig request. This is a normal post, not a hiring post.
+- Do not add unsupported claims.
+
+OUTPUT:
+Return ONLY valid JSON. No markdown. No explanation. No extra keys.
+Return exactly:
+{{
+  "audio_language": {{
+    "primary_locale": "",
+    "confidence": 0,
+    "alternatives": [],
+    "speech_present": false,
+    "is_mixed_language": false
+  }},
+  "normal_post": {{
+    "suggested_description": "",
+    "hashtags": [],
+    "topics": [],
+    "category": ""
+  }}
+}}
+""".strip()
+
+
+def _build_gig_prompt(latitude: float | None, longitude: float | None) -> str:
+    return f"""
+You are an expert AI analyzer for VIHI gig-post videos.
+Your job is to understand what service requirement the poster is expressing and convert it into a high-quality gig listing draft.
+
+Watch the entire video carefully. Use both audio and visuals:
+- spoken words, tone, and intent
+- visible activity, tools, materials, and work environment
+- people involved and who appears to need the service
+- on-screen text, captions, signs, or brand names
+- service context, difficulty, urgency, and quality expectations
+
+{_locale_rules()}
+
+LOCATION CONTEXT:
+{_location_context(latitude, longitude)}
+Use coordinates to reason about local currency, market pricing, service availability, and language context.
+
+GIG POST RULES:
+- Infer the actual buyer-side service requirement, not just a broad category.
+- title and description must be in the dominant spoken language/script when speech is present.
+- If the video is a service offer or demo, convert it into the most likely buyer-side gig requirement.
+- estimated_price must be a fair local market price in whole ISO 4217 currency units.
+- gig_type must be exactly one of: onsite, remote, hybrid.
+- urgency must be exactly one of: urgent, high_priority, regular.
+- hashtags should be relevant and without '#'.
+- Do not add unsupported facts.
+
+OUTPUT:
+Return ONLY valid JSON. No markdown. No explanation. No extra keys.
+Return exactly:
+{{
+  "audio_language": {{
+    "primary_locale": "",
+    "confidence": 0,
+    "alternatives": [],
+    "speech_present": false,
+    "is_mixed_language": false
+  }},
+  "gig_post": {{
+    "category": "",
+    "title": "",
+    "description": "",
+    "estimated_price": 0,
+    "currency": "",
+    "hashtags": [],
+    "gig_type": "",
+    "estimated_duration": "",
+    "urgency": ""
+  }}
+}}
+""".strip()

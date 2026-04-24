@@ -34,10 +34,11 @@ class StorageService:
             aws_secret_access_key=cfg.s3.secret_access_key,
         )
 
-    def initiate_upload(self, user_id: str, filename: str, content_type: str, file_size: int) -> dict:
+    def initiate_upload(self, user_id: str, job_type: str, filename: str, content_type: str, file_size: int) -> dict:
         ext = _sanitize_filename(filename)
         analysis_id = str(uuid4())
-        s3_key = f"ai/gig-post/{user_id}/{analysis_id}/source/original{ext}"
+        type_segment = job_type.replace("_", "-")
+        s3_key = f"ai/post-media/{type_segment}/{user_id}/{analysis_id}/source/original{ext}"
         expires = self._cfg.s3.upload_expiry_seconds
         expires_at = int((datetime.now(timezone.utc) + timedelta(seconds=expires)).timestamp())
 

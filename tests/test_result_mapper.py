@@ -5,16 +5,19 @@ import unittest
 import ai.v1.ai_pb2 as ai_pb2
 import gig.v1.gig_pb2 as gig_pb2
 
-from app.result_mapper import gig_type_to_proto, to_proto_gig, urgency_to_proto
+from app.analysis_contract import normalize_audio_locale
+from app.result_mapper import gig_type_to_proto, to_proto_job, urgency_to_proto
 
 
-def _row(*, status: str = "succeeded", result_json: dict | None = None) -> dict:
+def _row(*, status: str = "succeeded", job_type: str = "gig_post", result_json: dict | None = None) -> dict:
     return {
-        "id": "gig-1",
+        "id": "job-1",
         "user_id": "user-1",
+        "job_type": job_type,
         "status": status,
         "s3_bucket": "bucket",
-        "s3_key": "ai/gig-post/user-1/abc/source/video.mp4",
+        "s3_key": f"ai/post-media/{job_type.replace('_', '-')}/user-1/abc/source/video.mp4",
+        "upload_session_id": "upload-session-1",
         "client_request_id": "client-1",
         "deduplicated": False,
         "error_message": "",
@@ -27,83 +30,108 @@ def _row(*, status: str = "succeeded", result_json: dict | None = None) -> dict:
 
 
 class ResultMapperTest(unittest.TestCase):
-    def test_to_proto_gig_maps_canonical_result_exactly(self) -> None:
+    def test_to_proto_job_maps_gig_result_with_audio_language(self) -> None:
         row = _row(
             result_json={
-                "category": "repair",
-                "title": "MacBook Performance Repair",
-                "description": "Diagnose and improve a slow MacBook.",
-                "estimated_price": 1200,
-                "currency": "INR",
-                "hashtags": ["macbook", "repair"],
-                "gig_type": "onsite",
-                "estimated_duration": "3 hours",
-                "urgency": "high_priority",
+                "audio_language": {
+                    "primary_locale": "hi-IN",
+                    "confidence": 0.82,
+                    "alternatives": ["en-IN"],
+                    "speech_present": True,
+                    "is_mixed_language": True,
+                },
+                "gig_post": {
+                    "category": "repair",
+                    "title": "MacBook Performance Repair",
+                    "description": "Diagnose and improve a slow MacBook.",
+                    "estimated_price": 1200,
+                    "currency": "INR",
+                    "hashtags": ["macbook", "repair"],
+                    "gig_type": "onsite",
+                    "estimated_duration": "3 hours",
+                    "urgency": "high_priority",
+                },
             }
         )
 
-        gig = to_proto_gig(row)
+        job = to_proto_job(row)
 
-        self.assertEqual(
-            gig.status,
-            ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_SUCCEEDED,
-        )
-        self.assertEqual(gig.result.estimated_price, 1200)
-        self.assertEqual(gig.result.currency, "INR")
-        self.assertEqual(list(gig.result.hashtags), ["macbook", "repair"])
-        self.assertEqual(gig.result.gig_type, gig_pb2.GIG_TYPE_ONSITE)
-        self.assertEqual(
-            gig.result.urgency,
-            gig_pb2.GIG_URGENCY_HIGH_PRIORITY,
+        self.assertEqual(job.status, ai_pb2.POST_MEDIA_ANALYSIS_JOB_STATUS_SUCCEEDED)
+        self.assertEqual(job.result.audio_language.primary_locale, "hi-IN")
+        self.assertAlmostEqual(job.result.audio_language.confidence, 0.82, places=5)
+        self.assertEqual(job.result.gig_post.estimated_price, 1200)
+        self.assertEqual(job.result.gig_post.currency, "INR")
+        self.assertEqual(list(job.result.gig_post.hashtags), ["macbook", "repair"])
+        self.assertEqual(job.result.gig_post.gig_type, gig_pb2.GIG_TYPE_ONSITE)
+        self.assertEqual(job.result.gig_post.urgency, gig_pb2.GIG_URGENCY_HIGH_PRIORITY)
+
+    def test_to_proto_job_maps_normal_post_result(self) -> None:
+        row = _row(
+            job_type="normal_post",
+            result_json={
+                "audio_language": {
+                    "primary_locale": "ta-IN",
+                    "confidence": 0.74,
+                    "alternatives": [],
+                    "speech_present": True,
+                    "is_mixed_language": False,
+                },
+                "normal_post": {
+                    "suggested_description": "A peaceful evening walk by the lake.",
+                    "hashtags": ["evening", "lake"],
+                    "topics": ["lifestyle", "travel"],
+                    "category": "lifestyle",
+                },
+            },
         )
 
-    def test_to_proto_gig_surfaces_malformed_success_as_failed(self) -> None:
+        job = to_proto_job(row)
+
+        self.assertEqual(job.job_type, ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST)
+        self.assertEqual(job.result.audio_language.primary_locale, "ta-IN")
+        self.assertEqual(job.result.normal_post.suggested_description, "A peaceful evening walk by the lake.")
+        self.assertEqual(list(job.result.normal_post.hashtags), ["evening", "lake"])
+
+    def test_to_proto_job_surfaces_malformed_success_as_failed(self) -> None:
         row = _row(
             result_json={
-                "category": "repair",
-                "title": "MacBook Performance Repair",
-                "description": "Diagnose and improve a slow MacBook.",
-                "estimated_price": 1200,
-                "currency": "INR",
-                "hashtags": ["macbook", "repair"],
-                "gig_type": "onsite",
-                "estimated_duration": "3 hours",
-                "urgency": "normal",
+                "audio_language": {
+                    "primary_locale": "hi-IN",
+                    "confidence": 0.82,
+                    "alternatives": [],
+                    "speech_present": True,
+                    "is_mixed_language": False,
+                },
+                "gig_post": {
+                    "category": "repair",
+                    "title": "MacBook Performance Repair",
+                    "description": "Diagnose and improve a slow MacBook.",
+                    "estimated_price": 1200,
+                    "currency": "INR",
+                    "hashtags": ["macbook", "repair"],
+                    "gig_type": "onsite",
+                    "estimated_duration": "3 hours",
+                    "urgency": "normal",
+                },
             }
         )
 
-        gig = to_proto_gig(row)
+        job = to_proto_job(row)
 
-        self.assertEqual(
-            gig.status,
-            ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_FAILED,
-        )
-        self.assertTrue(gig.error_message)
-        self.assertFalse(gig.HasField("result"))
+        self.assertEqual(job.status, ai_pb2.POST_MEDIA_ANALYSIS_JOB_STATUS_FAILED)
+        self.assertTrue(job.error_message)
+        self.assertFalse(job.HasField("result"))
 
-    def test_exact_proto_mappers_do_not_accept_legacy_aliases(self) -> None:
+    def test_locale_normalization_and_enum_mappers_are_strict(self) -> None:
+        self.assertEqual(normalize_audio_locale("hi"), "hi-IN")
+        self.assertEqual(normalize_audio_locale("hi_in"), "hi-IN")
+        with self.assertRaises(ValueError):
+            normalize_audio_locale("fr-FR")
+
         self.assertEqual(gig_type_to_proto("onsite"), gig_pb2.GIG_TYPE_ONSITE)
-        self.assertEqual(
-            gig_type_to_proto("ONSITE"),
-            gig_pb2.GIG_TYPE_UNSPECIFIED,
-        )
-        self.assertEqual(
-            gig_type_to_proto("GIGSITE_ONSITE"),
-            gig_pb2.GIG_TYPE_UNSPECIFIED,
-        )
-
-        self.assertEqual(
-            urgency_to_proto("urgent"),
-            gig_pb2.GIG_URGENCY_URGENT,
-        )
-        self.assertEqual(
-            urgency_to_proto("URGENT"),
-            gig_pb2.GIG_URGENCY_UNSPECIFIED,
-        )
-        self.assertEqual(
-            urgency_to_proto("URGENCY_URGENT"),
-            gig_pb2.GIG_URGENCY_UNSPECIFIED,
-        )
+        self.assertEqual(gig_type_to_proto("ONSITE"), gig_pb2.GIG_TYPE_UNSPECIFIED)
+        self.assertEqual(urgency_to_proto("urgent"), gig_pb2.GIG_URGENCY_URGENT)
+        self.assertEqual(urgency_to_proto("URGENT"), gig_pb2.GIG_URGENCY_UNSPECIFIED)
 
 
 if __name__ == "__main__":

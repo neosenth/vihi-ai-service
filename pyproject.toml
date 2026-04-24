@@ -7,7 +7,7 @@ authors = [
 ]
 requires-python = ">=3.12,<4.0"
 dependencies = [
-    "vihi-api @ git+https://git.xsenth.com/neosenth/vihi-gen-python.git@v0.0.145",
+    "vihi-api @ git+https://git.xsenth.com/neosenth/vihi-gen-python.git@v0.0.156",
     "protobuf>=5.26.0",
     "connect-python>=0.8.0",
     "uvicorn>=0.40.0",
@@ -27,6 +27,9 @@ package-mode = false
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.4.0"
 pytest-asyncio = ">=1.2.0"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
 
 [build-system]
 requires = ["poetry-core>=2.0.0"]

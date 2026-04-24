@@ -1,4 +1,4 @@
-"""Gig orchestration and NATS dispatch for AI analysis."""
+"""Analysis job orchestration and NATS dispatch."""
 
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ from nats.aio.client import Client as NATS
 from nats.js.client import JetStreamContext
 
 from app.config import Config
-from app.repository.gig_repository import GigRepository
+from app.repository.job_repository import JobRepository
 
 
-class GigService:
-    def __init__(self, cfg: Config, repo: GigRepository):
+class JobService:
+    def __init__(self, cfg: Config, repo: JobRepository):
         self._cfg = cfg
         self._repo = repo
         self._nc: NATS | None = None
@@ -33,10 +33,11 @@ class GigService:
             await self._nc.drain()
             await self._nc.close()
 
-    async def submit_gig(
+    async def submit_job(
         self,
         *,
         user_id: str,
+        job_type: str,
         s3_bucket: str,
         s3_key: str,
         upload_session_id: str,
@@ -50,8 +51,9 @@ class GigService:
         if location_latitude != 0.0 or location_longitude != 0.0:
             normalized_latitude = location_latitude
             normalized_longitude = location_longitude
-        rec, deduped = await self._repo.submit_gig_atomic(
+        rec, deduped = await self._repo.submit_job_atomic(
             user_id=user_id,
+            job_type=job_type,
             s3_bucket=s3_bucket,
             s3_key=s3_key,
             upload_session_id=upload_session_id,
@@ -61,24 +63,34 @@ class GigService:
             location_longitude=normalized_longitude,
         )
         row = self._record_to_dict(rec)
-        if not deduped:
+        # If a previous submit inserted the row but failed before publishing to
+        # NATS, retries will dedupe to a queued job. Re-publishing queued jobs is
+        # safe because the worker claims them atomically with mark_processing().
+        if not deduped or row["status"] == "queued":
             await self._publish_submitted(row)
         return row, deduped
 
-    async def get_gig(self, gig_id: str) -> dict | None:
-        row = await self._repo.get_gig(gig_id)
+    async def get_job(self, job_id: str) -> dict | None:
+        row = await self._repo.get_job(job_id)
         if not row:
             return None
         return self._record_to_dict(row)
 
-    async def list_gigs(self, user_id: str, status: str | None, page: int, page_size: int) -> tuple[list[dict], int]:
+    async def list_jobs(
+        self,
+        user_id: str,
+        job_type: str | None,
+        status: str | None,
+        page: int,
+        page_size: int,
+    ) -> tuple[list[dict], int]:
         if page <= 0:
             page = 1
         if page_size <= 0:
             page_size = 20
         offset = (page - 1) * page_size
-        rows = await self._repo.list_gigs(user_id, status, page_size, offset)
-        total = await self._repo.count_gigs(user_id, status)
+        rows = await self._repo.list_jobs(user_id, job_type, status, page_size, offset)
+        total = await self._repo.count_jobs(user_id, job_type, status)
         return [self._record_to_dict(r) for r in rows], total
 
     async def _publish_submitted(self, row: dict) -> None:
@@ -97,18 +109,13 @@ class GigService:
         last_err: Exception | None = None
         for attempt in range(1, 4):
             try:
-                await asyncio.wait_for(
-                    self._js.publish(subject, payload),
-                    timeout=15.0,
-                )
+                await asyncio.wait_for(self._js.publish(subject, payload), timeout=15.0)
                 return
-            except (asyncio.TimeoutError, Exception) as e:
-                last_err = e
+            except (asyncio.TimeoutError, Exception) as exc:
+                last_err = exc
                 if attempt < 3:
-                    await asyncio.sleep(1.0 * attempt)
-        logging.getLogger(__name__).warning(
-            "NATS publish failed after 3 attempts: %s", last_err, exc_info=True
-        )
+                    await asyncio.sleep(float(attempt))
+        logging.getLogger(__name__).warning("NATS publish failed after 3 attempts: %s", last_err, exc_info=True)
         raise last_err
 
     @staticmethod
@@ -116,9 +123,11 @@ class GigService:
         return {
             "id": str(rec["id"]),
             "user_id": rec["user_id"],
+            "job_type": rec["job_type"],
             "status": rec["status"],
             "s3_bucket": rec["s3_bucket"],
             "s3_key": rec["s3_key"],
+            "upload_session_id": rec["upload_session_id"] or "",
             "client_request_id": rec["client_request_id"] or "",
             "deduplicated": bool(rec["deduplicated"]),
             "error_message": rec["error_message"] or "",

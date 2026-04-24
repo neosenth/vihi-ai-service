@@ -1,4 +1,4 @@
-"""Pure mapping helpers for AI analysis gig responses."""
+"""Pure mapping helpers for AI analysis responses."""
 
 from __future__ import annotations
 
@@ -7,18 +7,26 @@ import json
 import ai.v1.ai_pb2 as ai_pb2
 import gig.v1.gig_pb2 as gig_pb2
 
-from app.analysis_contract import validate_task_analysis_result
+from app.analysis_contract import JOB_TYPE_GIG_POST, JOB_TYPE_NORMAL_POST, validate_analysis_result
 
 
 def status_to_proto(status: str) -> int:
     mapping = {
-        "queued": ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_QUEUED,
-        "processing": ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_PROCESSING,
-        "succeeded": ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_SUCCEEDED,
-        "failed": ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_FAILED,
-        "cancelled": ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_CANCELLED,
+        "queued": ai_pb2.POST_MEDIA_ANALYSIS_JOB_STATUS_QUEUED,
+        "processing": ai_pb2.POST_MEDIA_ANALYSIS_JOB_STATUS_PROCESSING,
+        "succeeded": ai_pb2.POST_MEDIA_ANALYSIS_JOB_STATUS_SUCCEEDED,
+        "failed": ai_pb2.POST_MEDIA_ANALYSIS_JOB_STATUS_FAILED,
+        "cancelled": ai_pb2.POST_MEDIA_ANALYSIS_JOB_STATUS_CANCELLED,
     }
-    return mapping.get(status, ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_UNSPECIFIED)
+    return mapping.get(status, ai_pb2.POST_MEDIA_ANALYSIS_JOB_STATUS_UNSPECIFIED)
+
+
+def job_type_to_proto(job_type: str) -> int:
+    mapping = {
+        JOB_TYPE_NORMAL_POST: ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST,
+        JOB_TYPE_GIG_POST: ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST,
+    }
+    return mapping.get(job_type, ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_UNSPECIFIED)
 
 
 def gig_type_to_proto(value: str) -> int:
@@ -39,26 +47,26 @@ def urgency_to_proto(value: str) -> int:
     return mapping.get(value, gig_pb2.GIG_URGENCY_UNSPECIFIED)
 
 
-def to_proto_gig(row: dict) -> ai_pb2.GigPostVideoAnalysisGig:
+def to_proto_job(row: dict) -> ai_pb2.PostMediaAnalysisJob:
     status = status_to_proto(row["status"])
     error_message = row["error_message"]
     parsed_result: dict | None = None
 
     if row["status"] == "succeeded":
         try:
-            parsed_result = validate_task_analysis_result(
-                decode_result_json(row.get("result_json"))
-            )
+            parsed_result = validate_analysis_result(decode_result_json(row.get("result_json")), row["job_type"])
         except ValueError as exc:
-            status = ai_pb2.GIG_POST_VIDEO_ANALYSIS_GIG_STATUS_FAILED
+            status = ai_pb2.POST_MEDIA_ANALYSIS_JOB_STATUS_FAILED
             error_message = sanitize_contract_error(str(exc))
 
-    gig = ai_pb2.GigPostVideoAnalysisGig(
+    job = ai_pb2.PostMediaAnalysisJob(
         id=row["id"],
         user_id=row["user_id"],
+        job_type=job_type_to_proto(row["job_type"]),
         status=status,
         s3_bucket=row["s3_bucket"],
         s3_key=row["s3_key"],
+        upload_session_id=row["upload_session_id"],
         client_request_id=row["client_request_id"],
         deduplicated=row["deduplicated"],
         error_message=error_message,
@@ -68,8 +76,8 @@ def to_proto_gig(row: dict) -> ai_pb2.GigPostVideoAnalysisGig:
         completed_at=row["completed_at"],
     )
     if parsed_result is not None:
-        gig.result.CopyFrom(task_result_to_proto(parsed_result))
-    return gig
+        job.result.CopyFrom(analysis_result_to_proto(parsed_result))
+    return job
 
 
 def decode_result_json(result: object) -> dict:
@@ -85,8 +93,37 @@ def decode_result_json(result: object) -> dict:
     raise ValueError("stored analysis result must be a JSON object")
 
 
-def task_result_to_proto(result: dict) -> ai_pb2.TaskAnalysisResult:
-    return ai_pb2.TaskAnalysisResult(
+def analysis_result_to_proto(result: dict) -> ai_pb2.PostMediaAnalysisResult:
+    proto = ai_pb2.PostMediaAnalysisResult()
+    proto.audio_language.CopyFrom(audio_language_to_proto(result["audio_language"]))
+    if JOB_TYPE_NORMAL_POST in result:
+        proto.normal_post.CopyFrom(normal_post_to_proto(result[JOB_TYPE_NORMAL_POST]))
+    if JOB_TYPE_GIG_POST in result:
+        proto.gig_post.CopyFrom(gig_post_to_proto(result[JOB_TYPE_GIG_POST]))
+    return proto
+
+
+def audio_language_to_proto(result: dict) -> ai_pb2.AudioLanguageAnalysis:
+    return ai_pb2.AudioLanguageAnalysis(
+        primary_locale=result["primary_locale"],
+        confidence=float(result["confidence"]),
+        alternatives=result["alternatives"],
+        speech_present=result["speech_present"],
+        is_mixed_language=result["is_mixed_language"],
+    )
+
+
+def normal_post_to_proto(result: dict) -> ai_pb2.NormalPostAnalysisResult:
+    return ai_pb2.NormalPostAnalysisResult(
+        suggested_description=result["suggested_description"],
+        hashtags=result["hashtags"],
+        topics=result["topics"],
+        category=result["category"],
+    )
+
+
+def gig_post_to_proto(result: dict) -> ai_pb2.GigPostAnalysisResult:
+    return ai_pb2.GigPostAnalysisResult(
         category=result["category"],
         title=result["title"],
         description=result["description"],

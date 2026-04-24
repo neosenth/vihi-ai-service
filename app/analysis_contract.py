@@ -1,113 +1,291 @@
-"""Canonical AI analysis result contract."""
+"""Strict contracts for Gemini post media analysis results."""
 
 from __future__ import annotations
 
 import re
 from typing import Any, Final
 
-REQUIRED_ANALYSIS_KEYS: Final[tuple[str, ...]] = (
-    "category",
-    "title",
-    "description",
-    "estimated_price",
-    "currency",
-    "hashtags",
-    "gig_type",
-    "estimated_duration",
-    "urgency",
+JOB_TYPE_NORMAL_POST: Final[str] = "normal_post"
+JOB_TYPE_GIG_POST: Final[str] = "gig_post"
+SUPPORTED_JOB_TYPES: Final[frozenset[str]] = frozenset({JOB_TYPE_NORMAL_POST, JOB_TYPE_GIG_POST})
+
+SUPPORTED_AUDIO_LOCALES: Final[tuple[str, ...]] = (
+    "en-IN",
+    "hi-IN",
+    "ta-IN",
+    "te-IN",
+    "bn-IN",
+    "mr-IN",
+    "gu-IN",
+    "kn-IN",
+    "ml-IN",
 )
 
-CANONICAL_GIG_TYPES: Final[frozenset[str]] = frozenset(
-    {"onsite", "remote", "hybrid"}
-)
-CANONICAL_URGENCY: Final[frozenset[str]] = frozenset(
-    {"urgent", "high_priority", "regular"}
-)
+CANONICAL_GIG_TYPES: Final[frozenset[str]] = frozenset({"onsite", "remote", "hybrid"})
+CANONICAL_URGENCY: Final[frozenset[str]] = frozenset({"urgent", "high_priority", "regular"})
 
 _CURRENCY_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{3}$")
+_LOCALE_BY_BASE: Final[dict[str, str]] = {code.split("-", 1)[0]: code for code in SUPPORTED_AUDIO_LOCALES}
+_SUPPORTED_LOCALE_SET: Final[frozenset[str]] = frozenset(SUPPORTED_AUDIO_LOCALES)
+
+_AUDIO_LANGUAGE_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "required": [
+        "primary_locale",
+        "confidence",
+        "alternatives",
+        "speech_present",
+        "is_mixed_language",
+    ],
+    "properties": {
+        "primary_locale": {"type": "string", "enum": ["", *SUPPORTED_AUDIO_LOCALES]},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "alternatives": {
+            "type": "array",
+            "items": {"type": "string", "enum": list(SUPPORTED_AUDIO_LOCALES)},
+        },
+        "speech_present": {"type": "boolean"},
+        "is_mixed_language": {"type": "boolean"},
+    },
+}
+
+NORMAL_POST_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "required": ["audio_language", "normal_post"],
+    "properties": {
+        "audio_language": _AUDIO_LANGUAGE_SCHEMA,
+        "normal_post": {
+            "type": "object",
+            "required": ["suggested_description", "hashtags", "topics", "category"],
+            "properties": {
+                "suggested_description": {"type": "string", "minLength": 1},
+                "hashtags": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1},
+                },
+                "topics": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1},
+                },
+                "category": {"type": "string", "minLength": 1},
+            },
+        },
+    },
+}
+
+GIG_POST_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "required": ["audio_language", "gig_post"],
+    "properties": {
+        "audio_language": _AUDIO_LANGUAGE_SCHEMA,
+        "gig_post": {
+            "type": "object",
+            "required": [
+                "category",
+                "title",
+                "description",
+                "estimated_price",
+                "currency",
+                "hashtags",
+                "gig_type",
+                "estimated_duration",
+                "urgency",
+            ],
+            "properties": {
+                "category": {"type": "string", "minLength": 1},
+                "title": {"type": "string", "minLength": 1},
+                "description": {"type": "string", "minLength": 1},
+                "estimated_price": {"type": "integer", "minimum": 1},
+                "currency": {"type": "string", "pattern": r"^[A-Z]{3}$"},
+                "hashtags": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1},
+                },
+                "gig_type": {"type": "string", "enum": sorted(CANONICAL_GIG_TYPES)},
+                "estimated_duration": {"type": "string", "minLength": 1},
+                "urgency": {"type": "string", "enum": sorted(CANONICAL_URGENCY)},
+            },
+        },
+    },
+}
+
+ANALYSIS_RESPONSE_SCHEMAS: Final[dict[str, dict[str, Any]]] = {
+    JOB_TYPE_NORMAL_POST: NORMAL_POST_RESPONSE_SCHEMA,
+    JOB_TYPE_GIG_POST: GIG_POST_RESPONSE_SCHEMA,
+}
 
 
-def validate_task_analysis_result(payload: object) -> dict[str, Any]:
-    """Validate and sanitize the canonical stored AI analysis result."""
+def normalize_job_type(value: str) -> str:
+    normalized = str(value or "").strip().lower().replace("-", "_")
+    if normalized not in SUPPORTED_JOB_TYPES:
+        raise ValueError("job_type must be normal_post or gig_post")
+    return normalized
 
+
+def validate_analysis_result(payload: object, job_type: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
-        raise ValueError("stored analysis result must be a JSON object")
+        raise ValueError("analysis result must be a JSON object")
 
-    keys = set(payload.keys())
-    required = set(REQUIRED_ANALYSIS_KEYS)
+    normalized_job_type = normalize_job_type(job_type)
+    expected_payload_keys = {"audio_language", normalized_job_type}
+    _require_exact_keys(payload, expected_payload_keys, "analysis result")
 
-    missing = sorted(required - keys)
-    if missing:
-        raise ValueError(
-            f"stored analysis result missing keys: {', '.join(missing)}"
-        )
+    audio_language = _validate_audio_language(payload["audio_language"])
+    if normalized_job_type == JOB_TYPE_NORMAL_POST:
+        return {
+            "audio_language": audio_language,
+            "normal_post": _validate_normal_post_result(payload["normal_post"]),
+        }
+    return {
+        "audio_language": audio_language,
+        "gig_post": _validate_gig_post_result(payload["gig_post"]),
+    }
 
-    unexpected = sorted(keys - required)
-    if unexpected:
-        raise ValueError(
-            f"stored analysis result has unexpected keys: {', '.join(unexpected)}"
-        )
+
+def normalize_audio_locale(value: object, *, allow_empty: bool = False) -> str:
+    raw = str(value or "").strip()
+    if raw == "" and allow_empty:
+        return ""
+    normalized = raw.replace("_", "-")
+    parts = normalized.split("-")
+    if len(parts) >= 2:
+        normalized = f"{parts[0].lower()}-{parts[1].upper()}"
+    else:
+        normalized = _LOCALE_BY_BASE.get(normalized.lower(), normalized)
+    if normalized in _SUPPORTED_LOCALE_SET:
+        return normalized
+    raise ValueError(f"unsupported audio locale: {raw}")
+
+
+def _validate_audio_language(payload: object) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("audio_language must be a JSON object")
+    _require_exact_keys(
+        payload,
+        {"primary_locale", "confidence", "alternatives", "speech_present", "is_mixed_language"},
+        "audio_language",
+    )
+    speech_present = _validated_bool(payload["speech_present"], "audio_language.speech_present")
+    confidence = _validated_confidence(payload["confidence"], "audio_language.confidence")
+    primary_locale = normalize_audio_locale(payload["primary_locale"], allow_empty=not speech_present)
+    if speech_present and not primary_locale:
+        raise ValueError("audio_language.primary_locale is required when speech is present")
+    alternatives = _validated_string_array(payload["alternatives"], "audio_language.alternatives")
+    normalized_alternatives: list[str] = []
+    for locale in alternatives:
+        normalized = normalize_audio_locale(locale)
+        if normalized != primary_locale and normalized not in normalized_alternatives:
+            normalized_alternatives.append(normalized)
+    return {
+        "primary_locale": primary_locale,
+        "confidence": confidence,
+        "alternatives": normalized_alternatives,
+        "speech_present": speech_present,
+        "is_mixed_language": _validated_bool(payload["is_mixed_language"], "audio_language.is_mixed_language"),
+    }
+
+
+def _validate_normal_post_result(payload: object) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("normal_post must be a JSON object")
+    _require_exact_keys(payload, {"suggested_description", "hashtags", "topics", "category"}, "normal_post")
+    return {
+        "suggested_description": _validated_text(payload["suggested_description"], "normal_post.suggested_description"),
+        "hashtags": _validated_string_array(payload["hashtags"], "normal_post.hashtags"),
+        "topics": _validated_string_array(payload["topics"], "normal_post.topics"),
+        "category": _validated_text(payload["category"], "normal_post.category"),
+    }
+
+
+def _validate_gig_post_result(payload: object) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("gig_post must be a JSON object")
+    _require_exact_keys(
+        payload,
+        {
+            "category",
+            "title",
+            "description",
+            "estimated_price",
+            "currency",
+            "hashtags",
+            "gig_type",
+            "estimated_duration",
+            "urgency",
+        },
+        "gig_post",
+    )
 
     estimated_price = payload["estimated_price"]
     if isinstance(estimated_price, bool) or not isinstance(estimated_price, int):
-        raise ValueError(
-            "stored analysis result field 'estimated_price' must be an integer"
-        )
+        raise ValueError("gig_post.estimated_price must be an integer")
     if estimated_price <= 0:
-        raise ValueError(
-            "stored analysis result field 'estimated_price' must be greater than 0"
-        )
+        raise ValueError("gig_post.estimated_price must be greater than 0")
 
     currency = payload["currency"]
     if not isinstance(currency, str) or not _CURRENCY_RE.fullmatch(currency):
-        raise ValueError(
-            "stored analysis result field 'currency' must be a 3-letter uppercase ISO 4217 code"
-        )
+        raise ValueError("gig_post.currency must be a 3-letter uppercase ISO 4217 code")
 
     gig_type = payload["gig_type"]
     if not isinstance(gig_type, str) or gig_type not in CANONICAL_GIG_TYPES:
-        raise ValueError(
-            "stored analysis result field 'gig_type' must be one of: onsite, remote, hybrid"
-        )
+        raise ValueError("gig_post.gig_type must be one of: onsite, remote, hybrid")
 
     urgency = payload["urgency"]
     if not isinstance(urgency, str) or urgency not in CANONICAL_URGENCY:
-        raise ValueError(
-            "stored analysis result field 'urgency' must be one of: urgent, high_priority, regular"
-        )
-
-    hashtags = payload["hashtags"]
-    if not isinstance(hashtags, list):
-        raise ValueError(
-            "stored analysis result field 'hashtags' must be an array of strings"
-        )
-
-    sanitized_hashtags: list[str] = []
-    for index, hashtag in enumerate(hashtags):
-        if not isinstance(hashtag, str) or not hashtag.strip():
-            raise ValueError(
-                f"stored analysis result field 'hashtags[{index}]' must be a non-empty string"
-            )
-        sanitized_hashtags.append(hashtag.strip())
+        raise ValueError("gig_post.urgency must be one of: urgent, high_priority, regular")
 
     return {
-        "category": _validated_text(payload["category"], "category"),
-        "title": _validated_text(payload["title"], "title"),
-        "description": _validated_text(payload["description"], "description"),
+        "category": _validated_text(payload["category"], "gig_post.category"),
+        "title": _validated_text(payload["title"], "gig_post.title"),
+        "description": _validated_text(payload["description"], "gig_post.description"),
         "estimated_price": estimated_price,
         "currency": currency,
-        "hashtags": sanitized_hashtags,
+        "hashtags": _validated_string_array(payload["hashtags"], "gig_post.hashtags"),
         "gig_type": gig_type,
-        "estimated_duration": _validated_text(
-            payload["estimated_duration"], "estimated_duration"
-        ),
+        "estimated_duration": _validated_text(payload["estimated_duration"], "gig_post.estimated_duration"),
         "urgency": urgency,
     }
 
 
+def _require_exact_keys(payload: dict[str, Any], expected: set[str], scope: str) -> None:
+    keys = set(payload.keys())
+    missing = sorted(expected - keys)
+    if missing:
+        raise ValueError(f"{scope} missing keys: {', '.join(missing)}")
+    unexpected = sorted(keys - expected)
+    if unexpected:
+        raise ValueError(f"{scope} has unexpected keys: {', '.join(unexpected)}")
+
+
 def _validated_text(value: object, field_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise ValueError(
-            f"stored analysis result field '{field_name}' must be a non-empty string"
-        )
+        raise ValueError(f"{field_name} must be a non-empty string")
     return value.strip()
+
+
+def _validated_string_array(value: object, field_name: str) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError(f"{field_name} must be an array of strings")
+    out: list[str] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{field_name}[{index}] must be a non-empty string")
+        cleaned = item.strip().lstrip("#")
+        if cleaned and cleaned not in out:
+            out.append(cleaned)
+    return out
+
+
+def _validated_bool(value: object, field_name: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a boolean")
+    return value
+
+
+def _validated_confidence(value: object, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field_name} must be a number")
+    confidence = float(value)
+    if confidence < 0 or confidence > 1:
+        raise ValueError(f"{field_name} must be between 0 and 1")
+    return confidence

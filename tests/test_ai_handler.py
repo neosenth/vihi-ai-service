@@ -25,16 +25,18 @@ class _FakeStorageService:
         self.last_head = (bucket, key)
 
 
-class _FakeGigService:
-    async def submit_gig(self, **kwargs):
+class _FakeJobService:
+    async def submit_job(self, **kwargs):
         self.last_submit = kwargs
         return (
             {
-                "id": "gig-1",
+                "id": "job-1",
                 "user_id": kwargs["user_id"],
+                "job_type": kwargs["job_type"],
                 "status": "succeeded",
                 "s3_bucket": kwargs["s3_bucket"],
                 "s3_key": kwargs["s3_key"],
+                "upload_session_id": kwargs["upload_session_id"],
                 "client_request_id": kwargs["client_request_id"],
                 "deduplicated": False,
                 "error_message": "",
@@ -43,15 +45,24 @@ class _FakeGigService:
                 "started_at": 3,
                 "completed_at": 4,
                 "result_json": {
-                    "category": "repair",
-                    "title": "MacBook Performance Repair",
-                    "description": "Diagnose and improve a slow MacBook.",
-                    "estimated_price": 1200,
-                    "currency": "USD",
-                    "hashtags": ["macbook", "repair"],
-                    "gig_type": "onsite",
-                    "estimated_duration": "3 hours",
-                    "urgency": "high_priority",
+                    "audio_language": {
+                        "primary_locale": "en-IN",
+                        "confidence": 0.91,
+                        "alternatives": ["hi-IN"],
+                        "speech_present": True,
+                        "is_mixed_language": False,
+                    },
+                    "gig_post": {
+                        "category": "repair",
+                        "title": "MacBook Performance Repair",
+                        "description": "Diagnose and improve a slow MacBook.",
+                        "estimated_price": 1200,
+                        "currency": "USD",
+                        "hashtags": ["macbook", "repair"],
+                        "gig_type": "onsite",
+                        "estimated_duration": "3 hours",
+                        "urgency": "high_priority",
+                    },
                 },
             },
             False,
@@ -59,7 +70,8 @@ class _FakeGigService:
 
 
 class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
-    async def test_submit_gig_post_video_analysis_maps_submit_response(self) -> None:
+    async def test_submit_post_media_analysis_maps_submit_response(self) -> None:
+        job_service = _FakeJobService()
         handler = AIHandler(
             Config(
                 server=ServerConfig(),
@@ -73,28 +85,29 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
                     media_bucket="bucket",
                     media_cdn_domain="https://cdn.example.com",
                 ),
-                service=ServiceConfig(
-                    max_video_size=25 * 1024 * 1024,
-                    supported_content_types=["video/mp4"],
-                ),
+                service=ServiceConfig(max_video_size=25 * 1024 * 1024),
             ),
             _FakeStorageService(),
-            _FakeGigService(),
+            job_service,
         )
 
-        response = await handler.submit_gig_post_video_analysis(
-            ai_pb2.SubmitGigPostVideoAnalysisRequest(
+        response = await handler.submit_post_media_analysis(
+            ai_pb2.SubmitPostMediaAnalysisRequest(
+                job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST,
                 s3_bucket="bucket",
-                s3_key="ai/gig-post/user-1/abc/source/video.mp4",
+                s3_key="ai/post-media/gig-post/user-1/abc/source/video.mp4",
                 upload_session_id="upload-session-1",
                 client_request_id="client-1",
             ),
             _FakeRequestContext(),
         )
 
-        self.assertEqual(response.gig.id, "gig-1")
-        self.assertEqual(response.gig.result.currency, "USD")
-        self.assertEqual(list(response.gig.result.hashtags), ["macbook", "repair"])
+        self.assertEqual(response.job.id, "job-1")
+        self.assertEqual(response.job.job_type, ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST)
+        self.assertEqual(response.job.result.audio_language.primary_locale, "en-IN")
+        self.assertEqual(response.job.result.gig_post.currency, "USD")
+        self.assertEqual(list(response.job.result.gig_post.hashtags), ["macbook", "repair"])
+        self.assertEqual(job_service.last_submit["job_type"], "gig_post")
 
 
 if __name__ == "__main__":

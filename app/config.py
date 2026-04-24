@@ -59,24 +59,39 @@ class NatsConfig:
     auth_token: str = ""
     subject_ai_events: str = "vihi.ai.analysis.events.v1"
     subject_ai_dlq: str = "vihi.ai.analysis.dlq.v1"
+    durable: str = "vihi-ai-worker"
 
 
 @dataclass
 class ServiceConfig:
-    max_video_size: int = 500 * 1024 * 1024
+    max_video_size: int = 100 * 1024 * 1024
     supported_content_types: set[str] = field(default_factory=lambda: {"video/mp4", "video/quicktime"})
 
 
 @dataclass
+class GeminiConfig:
+    api_key: str = ""
+    model: str = "gemini-2.5-flash"
+
+
+@dataclass
+class WorkerConfig:
+    concurrency: int = 2
+    ack_progress_interval_seconds: int = 10
+
+
+@dataclass
 class Config:
-    server: ServerConfig
-    database: DatabaseConfig
-    s3: S3Config
-    nats: NatsConfig
-    service: ServiceConfig
+    server: ServerConfig = field(default_factory=ServerConfig)
+    database: DatabaseConfig = field(default_factory=DatabaseConfig)
+    s3: S3Config = field(default_factory=S3Config)
+    nats: NatsConfig = field(default_factory=NatsConfig)
+    service: ServiceConfig = field(default_factory=ServiceConfig)
+    gemini: GeminiConfig = field(default_factory=GeminiConfig)
+    worker: WorkerConfig = field(default_factory=WorkerConfig)
 
 
-def load_config() -> Config:
+def load_config(*, require_worker_dependencies: bool = False) -> Config:
     db_url = _env("DATABASE_URL")
     if not db_url:
         host = _env("DB_HOST", "localhost")
@@ -116,16 +131,25 @@ def load_config() -> Config:
             auth_token=_env("NATS_AUTH_TOKEN", ""),
             subject_ai_events=_env("NATS_SUBJECT_AI_EVENTS", "vihi.ai.analysis.events.v1"),
             subject_ai_dlq=_env("NATS_SUBJECT_AI_DLQ", "vihi.ai.analysis.dlq.v1"),
+            durable=_env("NATS_DURABLE", "vihi-ai-worker"),
         ),
         service=ServiceConfig(
-            max_video_size=_env_int("MAX_VIDEO_SIZE", 500 * 1024 * 1024),
+            max_video_size=_env_int("MAX_VIDEO_SIZE", 100 * 1024 * 1024),
+        ),
+        gemini=GeminiConfig(
+            api_key=_env("GEMINI_API_KEY", ""),
+            model=_env("GEMINI_MODEL", "gemini-2.5-flash"),
+        ),
+        worker=WorkerConfig(
+            concurrency=_env_int("WORKER_CONCURRENCY", 2),
+            ack_progress_interval_seconds=_env_int("WORKER_ACK_PROGRESS_INTERVAL_SECONDS", 10),
         ),
     )
-    _validate(cfg)
+    _validate(cfg, require_worker_dependencies=require_worker_dependencies)
     return cfg
 
 
-def _validate(cfg: Config) -> None:
+def _validate(cfg: Config, *, require_worker_dependencies: bool) -> None:
     if not cfg.database.url:
         raise ValueError("DATABASE_URL (or DB_* parts) is required")
     if not cfg.s3.access_key_id:
@@ -142,3 +166,11 @@ def _validate(cfg: Config) -> None:
         raise ValueError("NATS_SUBJECT_AI_EVENTS is required")
     if not cfg.nats.subject_ai_dlq:
         raise ValueError("NATS_SUBJECT_AI_DLQ is required")
+    if not cfg.nats.durable:
+        raise ValueError("NATS_DURABLE is required")
+    if cfg.worker.concurrency <= 0:
+        raise ValueError("WORKER_CONCURRENCY must be >= 1")
+    if cfg.worker.ack_progress_interval_seconds <= 0:
+        raise ValueError("WORKER_ACK_PROGRESS_INTERVAL_SECONDS must be >= 1")
+    if require_worker_dependencies and not cfg.gemini.api_key:
+        raise ValueError("GEMINI_API_KEY is required")
