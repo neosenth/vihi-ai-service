@@ -38,7 +38,9 @@ _AUDIO_LANGUAGE_SCHEMA: Final[dict[str, Any]] = {
         "is_mixed_language",
     ],
     "properties": {
-        "primary_locale": {"type": "string", "enum": ["", *SUPPORTED_AUDIO_LOCALES]},
+        # Gemini response_schema rejects empty string enum values. Keep the schema
+        # permissive here and enforce supported/empty semantics in validation.
+        "primary_locale": {"type": "string"},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         "alternatives": {
             "type": "array",

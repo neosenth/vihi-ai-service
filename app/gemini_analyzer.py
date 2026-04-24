@@ -233,10 +233,10 @@ Return exactly:
     "is_mixed_language": false
   }},
   "normal_post": {{
-    "suggested_description": "",
-    "hashtags": [],
-    "topics": [],
-    "category": ""
+    "suggested_description": "A concise caption for the post.",
+    "hashtags": ["relevant"],
+    "topics": ["relevant topic"],
+    "category": "lifestyle"
   }}
 }}
 """.strip()
@@ -282,15 +282,15 @@ Return exactly:
     "is_mixed_language": false
   }},
   "gig_post": {{
-    "category": "",
-    "title": "",
-    "description": "",
-    "estimated_price": 0,
-    "currency": "",
-    "hashtags": [],
-    "gig_type": "",
-    "estimated_duration": "",
-    "urgency": ""
+    "category": "repair",
+    "title": "Clear buyer-side gig title",
+    "description": "A concise description of the service the poster needs.",
+    "estimated_price": 1,
+    "currency": "INR",
+    "hashtags": ["relevant"],
+    "gig_type": "onsite",
+    "estimated_duration": "1 hour",
+    "urgency": "regular"
   }}
 }}
 """.strip()
