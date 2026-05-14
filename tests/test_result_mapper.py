@@ -6,7 +6,7 @@ import ai.v1.ai_pb2 as ai_pb2
 import gig.v1.gig_pb2 as gig_pb2
 
 from app.analysis_contract import normalize_audio_locale
-from app.result_mapper import gig_type_to_proto, to_proto_job, urgency_to_proto
+from app.result_mapper import gig_type_to_proto, to_proto_job, to_proto_selfie_liveness_job, urgency_to_proto
 
 
 def _row(*, status: str = "succeeded", job_type: str = "gig_post", result_json: dict | None = None) -> dict:
@@ -132,6 +132,33 @@ class ResultMapperTest(unittest.TestCase):
         self.assertEqual(gig_type_to_proto("ONSITE"), gig_pb2.GIG_TYPE_UNSPECIFIED)
         self.assertEqual(urgency_to_proto("urgent"), gig_pb2.GIG_URGENCY_URGENT)
         self.assertEqual(urgency_to_proto("URGENT"), gig_pb2.GIG_URGENCY_UNSPECIFIED)
+
+    def test_to_proto_selfie_liveness_job_maps_pass_result(self) -> None:
+        row = _row(
+            job_type="selfie_liveness",
+            result_json={
+                "result": "PASS",
+                "score": 0.91,
+                "face_count": 1,
+                "challenge_completed": True,
+                "observed_sequence": ["center", "look_left", "look_right", "center"],
+                "step_confidences": [0.95, 0.88, 0.9, 0.94],
+                "quality_score": 0.87,
+                "spoof_suspicion_score": 0.08,
+                "spoof_signals": [],
+                "failure_code": "",
+                "failure_reasons": [],
+            },
+        )
+        row["attempt_id"] = "attempt-1"
+        row["video_sha256"] = "a" * 64
+
+        job = to_proto_selfie_liveness_job(row)
+
+        self.assertEqual(job.status, ai_pb2.SELFIE_LIVENESS_ANALYSIS_JOB_STATUS_SUCCEEDED)
+        self.assertEqual(job.result.decision, ai_pb2.SELFIE_LIVENESS_ANALYSIS_DECISION_PASS)
+        self.assertAlmostEqual(job.result.score, 0.91, places=5)
+        self.assertEqual(list(job.result.observed_sequence), ["center", "look_left", "look_right", "center"])
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from app.analysis_contract import (
     ANALYSIS_RESPONSE_SCHEMAS,
     JOB_TYPE_GIG_POST,
     JOB_TYPE_NORMAL_POST,
+    JOB_TYPE_SELFIE_LIVENESS,
     SUPPORTED_AUDIO_LOCALES,
     validate_analysis_result,
 )
@@ -45,6 +46,7 @@ class GeminiAnalyzer:
         job_type: str,
         latitude: float | None,
         longitude: float | None,
+        liveness_context: dict | None = None,
     ) -> dict:
         return await self._analyze_uploadable(
             BytesIO(video_bytes),
@@ -52,6 +54,7 @@ class GeminiAnalyzer:
             job_type=job_type,
             latitude=latitude,
             longitude=longitude,
+            liveness_context=liveness_context,
         )
 
     async def analyze_file(
@@ -62,6 +65,7 @@ class GeminiAnalyzer:
         job_type: str,
         latitude: float | None,
         longitude: float | None,
+        liveness_context: dict | None = None,
     ) -> dict:
         return await self._analyze_uploadable(
             os.fspath(video_path),
@@ -69,6 +73,7 @@ class GeminiAnalyzer:
             job_type=job_type,
             latitude=latitude,
             longitude=longitude,
+            liveness_context=liveness_context,
         )
 
     async def _analyze_uploadable(
@@ -79,8 +84,9 @@ class GeminiAnalyzer:
         job_type: str,
         latitude: float | None,
         longitude: float | None,
+        liveness_context: dict | None,
     ) -> dict:
-        prompt = self._build_prompt(job_type, latitude, longitude)
+        prompt = self._build_prompt(job_type, latitude, longitude, liveness_context)
         schema = ANALYSIS_RESPONSE_SCHEMAS[job_type]
         mime_type = self._mime_from_filename(filename)
 
@@ -152,7 +158,14 @@ class GeminiAnalyzer:
         return GeminiAnalyzer._VIDEO_MIME_MAP.get(ext, "video/mp4")
 
     @staticmethod
-    def _build_prompt(job_type: str, latitude: float | None, longitude: float | None) -> str:
+    def _build_prompt(
+        job_type: str,
+        latitude: float | None,
+        longitude: float | None,
+        liveness_context: dict | None,
+    ) -> str:
+        if job_type == JOB_TYPE_SELFIE_LIVENESS:
+            return _build_selfie_liveness_prompt(latitude, longitude, liveness_context or {})
         if job_type == JOB_TYPE_GIG_POST:
             return _build_gig_prompt(latitude, longitude)
         if job_type == JOB_TYPE_NORMAL_POST:
@@ -293,4 +306,74 @@ Return exactly:
     "urgency": "regular"
   }}
 }}
+""".strip()
+
+
+def _build_selfie_liveness_prompt(latitude: float | None, longitude: float | None, context: dict) -> str:
+    challenge_sequence = context.get("challenge_sequence") or []
+    prompt_windows = context.get("prompt_timing_windows") or []
+    ml_kit_telemetry = context.get("ml_kit_telemetry") or {}
+    challenge_text = json.dumps(challenge_sequence, ensure_ascii=True)
+    windows_text = json.dumps(prompt_windows, ensure_ascii=True)
+    telemetry_text = json.dumps(ml_kit_telemetry, ensure_ascii=True)[:12000]
+    return f"""
+You are an internal fraud-prevention video reviewer for VIHI selfie verification.
+Your job is to inspect the uploaded front-camera challenge video and return a strict JSON assessment.
+
+This is NOT biometric identity verification. Do not identify the person. Do not infer protected attributes, caste, religion, health, wealth, emotion, age, gender, or identity.
+
+EXPECTED CHALLENGE:
+- challenge_sequence: {challenge_text}
+- prompt_timing_windows_ms: {windows_text}
+
+LOCATION CONTEXT:
+{_location_context(latitude, longitude)}
+Use location only as audit context. Do not infer address or identity.
+
+CLIENT ML KIT TELEMETRY:
+{telemetry_text}
+
+PASS ONLY IF ALL HARD GATES PASS:
+- exactly one visible human face is present through the required prompt windows
+- the person performs the expected challenge sequence in order
+- head/face movement appears continuous and natural, not a static photo or obvious replay
+- video is not too dark, too blurry, too short, abruptly cut, or heavily occluded
+- there are no obvious spoof signals such as a printed photo, another phone/screen, static image, reflection-based replay, edited media, or multiple faces
+- step confidences, quality_score, and final score are high enough for an automated fraud-prevention gate
+
+FAIL IF UNCERTAIN:
+- If the video is inconclusive, ambiguous, low-quality, or you cannot verify the sequence, return result "FAIL".
+- There is no manual review result.
+
+SCORING:
+- score is your normalized confidence that the video passed the challenge and is not an obvious spoof.
+- quality_score measures lighting, blur, framing, duration, and visibility.
+- spoof_suspicion_score is 0 when no spoof signal is visible and 1 when spoofing is obvious.
+
+OUTPUT:
+Return ONLY valid JSON. No markdown. No explanation. No extra keys.
+Return exactly:
+{{
+  "result": "PASS",
+  "score": 0.0,
+  "face_count": 1,
+  "challenge_completed": true,
+  "observed_sequence": ["center", "look_left", "look_right", "center"],
+  "step_confidences": [0.0, 0.0, 0.0, 0.0],
+  "quality_score": 0.0,
+  "spoof_suspicion_score": 0.0,
+  "spoof_signals": [],
+  "failure_code": "",
+  "failure_reasons": []
+}}
+
+Allowed failure_code values when result is FAIL:
+- no_face
+- multiple_faces
+- challenge_not_completed
+- wrong_sequence
+- poor_quality
+- video_too_short
+- suspected_spoof
+- inconclusive
 """.strip()

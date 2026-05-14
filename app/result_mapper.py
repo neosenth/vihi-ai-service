@@ -7,7 +7,7 @@ import json
 import ai.v1.ai_pb2 as ai_pb2
 import gig.v1.gig_pb2 as gig_pb2
 
-from app.analysis_contract import JOB_TYPE_GIG_POST, JOB_TYPE_NORMAL_POST, validate_analysis_result
+from app.analysis_contract import JOB_TYPE_GIG_POST, JOB_TYPE_NORMAL_POST, JOB_TYPE_SELFIE_LIVENESS, validate_analysis_result
 
 
 def status_to_proto(status: str) -> int:
@@ -80,6 +80,49 @@ def to_proto_job(row: dict) -> ai_pb2.PostMediaAnalysisJob:
     return job
 
 
+def selfie_liveness_status_to_proto(status: str) -> int:
+    mapping = {
+        "queued": ai_pb2.SELFIE_LIVENESS_ANALYSIS_JOB_STATUS_QUEUED,
+        "processing": ai_pb2.SELFIE_LIVENESS_ANALYSIS_JOB_STATUS_PROCESSING,
+        "succeeded": ai_pb2.SELFIE_LIVENESS_ANALYSIS_JOB_STATUS_SUCCEEDED,
+        "failed": ai_pb2.SELFIE_LIVENESS_ANALYSIS_JOB_STATUS_FAILED,
+        "cancelled": ai_pb2.SELFIE_LIVENESS_ANALYSIS_JOB_STATUS_CANCELLED,
+    }
+    return mapping.get(status, ai_pb2.SELFIE_LIVENESS_ANALYSIS_JOB_STATUS_UNSPECIFIED)
+
+
+def to_proto_selfie_liveness_job(row: dict) -> ai_pb2.SelfieLivenessAnalysisJob:
+    status = selfie_liveness_status_to_proto(row["status"])
+    error_message = row["error_message"]
+    parsed_result: dict | None = None
+
+    if row["status"] == "succeeded":
+        try:
+            parsed_result = validate_analysis_result(decode_result_json(row.get("result_json")), JOB_TYPE_SELFIE_LIVENESS)
+        except ValueError as exc:
+            status = ai_pb2.SELFIE_LIVENESS_ANALYSIS_JOB_STATUS_FAILED
+            error_message = sanitize_contract_error(str(exc))
+
+    job = ai_pb2.SelfieLivenessAnalysisJob(
+        id=row["id"],
+        attempt_id=row.get("attempt_id", ""),
+        user_id=row["user_id"],
+        status=status,
+        s3_bucket=row["s3_bucket"],
+        s3_key=row["s3_key"],
+        video_sha256=row.get("video_sha256", ""),
+        client_request_id=row["client_request_id"],
+        error_message=error_message,
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        started_at=row["started_at"],
+        completed_at=row["completed_at"],
+    )
+    if parsed_result is not None:
+        job.result.CopyFrom(selfie_liveness_result_to_proto(parsed_result))
+    return job
+
+
 def decode_result_json(result: object) -> dict:
     if isinstance(result, dict):
         return result
@@ -101,6 +144,25 @@ def analysis_result_to_proto(result: dict) -> ai_pb2.PostMediaAnalysisResult:
     if JOB_TYPE_GIG_POST in result:
         proto.gig_post.CopyFrom(gig_post_to_proto(result[JOB_TYPE_GIG_POST]))
     return proto
+
+
+def selfie_liveness_result_to_proto(result: dict) -> ai_pb2.SelfieLivenessAnalysisResult:
+    decision = ai_pb2.SELFIE_LIVENESS_ANALYSIS_DECISION_PASS
+    if result["result"] != "PASS":
+        decision = ai_pb2.SELFIE_LIVENESS_ANALYSIS_DECISION_FAIL
+    return ai_pb2.SelfieLivenessAnalysisResult(
+        decision=decision,
+        score=float(result["score"]),
+        face_count=int(result["face_count"]),
+        challenge_completed=bool(result["challenge_completed"]),
+        observed_sequence=result["observed_sequence"],
+        step_confidences=[float(value) for value in result["step_confidences"]],
+        quality_score=float(result["quality_score"]),
+        spoof_suspicion_score=float(result["spoof_suspicion_score"]),
+        spoof_signals=result["spoof_signals"],
+        failure_code=result["failure_code"],
+        failure_reasons=result["failure_reasons"],
+    )
 
 
 def audio_language_to_proto(result: dict) -> ai_pb2.AudioLanguageAnalysis:

@@ -30,6 +30,7 @@ class ServerConfig:
     port: int = 8013
     enable_reflection: bool = True
     service_name: str = "vihi-ai-service"
+    internal_api_token: str = ""
 
 
 @dataclass
@@ -46,6 +47,7 @@ class S3Config:
     access_key_id: str = ""
     secret_access_key: str = ""
     media_bucket: str = "vihi-media"
+    verification_bucket: str = "vihi-verification-artifacts-dev"
     use_path_style: bool = False
     upload_expiry_seconds: int = 900
     multipart_size: int = 100 * 1024 * 1024
@@ -108,6 +110,7 @@ def load_config(*, require_worker_dependencies: bool = False) -> Config:
             port=_env_int("SERVER_PORT", 8013),
             enable_reflection=_env_bool("SERVER_ENABLE_REFLECTION", True),
             service_name=_env("SERVICE_NAME", "vihi-ai-service"),
+            internal_api_token=_env("AI_INTERNAL_API_TOKEN", _env("NATS_AUTH_TOKEN", "")),
         ),
         database=DatabaseConfig(
             url=db_url,
@@ -120,6 +123,7 @@ def load_config(*, require_worker_dependencies: bool = False) -> Config:
             access_key_id=_env("S3_ACCESS_KEY_ID", ""),
             secret_access_key=_env("S3_SECRET_ACCESS_KEY", ""),
             media_bucket=_env("S3_MEDIA_BUCKET", "vihi-media"),
+            verification_bucket=_env("S3_VERIFICATION_BUCKET", _env("VERIFICATION_ARTIFACT_BUCKET", "vihi-verification-artifacts-dev")),
             use_path_style=_env_bool("S3_USE_PATH_STYLE", False),
             upload_expiry_seconds=_env_int("S3_UPLOAD_EXPIRY_SECONDS", 900),
             multipart_size=_env_int("S3_MULTIPART_SIZE", 100 * 1024 * 1024),
@@ -158,6 +162,8 @@ def _validate(cfg: Config, *, require_worker_dependencies: bool) -> None:
         raise ValueError("S3_SECRET_ACCESS_KEY is required")
     if not cfg.s3.media_bucket:
         raise ValueError("S3_MEDIA_BUCKET is required")
+    if not cfg.s3.verification_bucket:
+        raise ValueError("S3_VERIFICATION_BUCKET is required")
     if not cfg.nats.servers:
         raise ValueError("NATS_SERVERS is required")
     if not cfg.nats.auth_token:
@@ -168,6 +174,8 @@ def _validate(cfg: Config, *, require_worker_dependencies: bool) -> None:
         raise ValueError("NATS_SUBJECT_AI_DLQ is required")
     if not cfg.nats.durable:
         raise ValueError("NATS_DURABLE is required")
+    if len(cfg.server.internal_api_token.strip()) < 24:
+        raise ValueError("AI_INTERNAL_API_TOKEN must be at least 24 characters")
     if cfg.worker.concurrency <= 0:
         raise ValueError("WORKER_CONCURRENCY must be >= 1")
     if cfg.worker.ack_progress_interval_seconds <= 0:

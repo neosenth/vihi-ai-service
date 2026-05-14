@@ -17,7 +17,7 @@ from nats.aio.msg import Msg
 from nats.errors import TimeoutError as NATSTimeoutError
 from nats.js.client import JetStreamContext
 
-from app.analysis_contract import normalize_job_type
+from app.analysis_contract import JOB_TYPE_SELFIE_LIVENESS, normalize_job_type
 from app.config import load_config
 from app.gemini_analyzer import GeminiAnalyzer
 from app.repository.job_repository import JobRepository
@@ -123,6 +123,11 @@ def _sanitize_error_message(exc: Exception, max_len: int = 500) -> str:
 def _validate_s3_key(s3_key: str, job_type: str) -> None:
     if not s3_key or ".." in s3_key:
         raise ValueError("invalid s3_key")
+    if job_type == JOB_TYPE_SELFIE_LIVENESS:
+        parts = s3_key.split("/")
+        if len(parts) < 6 or parts[0] != "verification" or parts[1] != "selfie":
+            raise ValueError("invalid selfie liveness s3_key format")
+        return
     type_segment = job_type.replace("_", "-")
     parts = s3_key.split("/")
     if (
@@ -263,6 +268,7 @@ async def _download_and_analyze(s3, analyzer: GeminiAnalyzer, data: dict, job_ty
             job_type=job_type,
             latitude=data.get("location_latitude"),
             longitude=data.get("location_longitude"),
+            liveness_context=_liveness_context(data) if job_type == JOB_TYPE_SELFIE_LIVENESS else None,
         )
     finally:
         if tmp_path:
@@ -270,6 +276,26 @@ async def _download_and_analyze(s3, analyzer: GeminiAnalyzer, data: dict, job_ty
                 os.remove(tmp_path)
             except OSError:
                 logger.warning("Failed to remove temporary analysis file %s", tmp_path)
+
+
+def _liveness_context(data: dict) -> dict:
+    telemetry = data.get("ml_kit_telemetry_json") or {}
+    if isinstance(telemetry, str):
+        try:
+            telemetry = json.loads(telemetry)
+        except json.JSONDecodeError:
+            telemetry = {}
+    return {
+        "attempt_id": data.get("attempt_id", ""),
+        "video_sha256": data.get("video_sha256", ""),
+        "challenge_sequence": data.get("challenge_sequence") or [],
+        "challenge_nonce": data.get("challenge_nonce", ""),
+        "challenge_expires_at": data.get("challenge_expires_at", 0),
+        "prompt_timing_windows": data.get("prompt_timing_windows") or [],
+        "ml_kit_telemetry": telemetry,
+        "client_capture_started_at": data.get("client_capture_started_at", 0),
+        "client_capture_completed_at": data.get("client_capture_completed_at", 0),
+    }
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timezone
+from typing import Any
 from uuid import uuid4
 
 from nats.aio.client import Client as NATS
@@ -66,6 +67,54 @@ class JobService:
         # If a previous submit inserted the row but failed before publishing to
         # NATS, retries will dedupe to a queued job. Re-publishing queued jobs is
         # safe because the worker claims them atomically with mark_processing().
+        if not deduped or row["status"] == "queued":
+            await self._publish_submitted(row)
+        return row, deduped
+
+    async def submit_selfie_liveness_job(
+        self,
+        *,
+        attempt_id: str,
+        user_id: str,
+        s3_bucket: str,
+        s3_key: str,
+        video_sha256: str,
+        challenge_sequence: list[str],
+        challenge_nonce: str,
+        challenge_expires_at: int,
+        prompt_timing_windows: list[dict[str, Any]],
+        ml_kit_telemetry: dict[str, Any],
+        client_capture_started_at: int,
+        client_capture_completed_at: int,
+        client_request_id: str,
+        force_rerun: bool,
+        location_latitude: float,
+        location_longitude: float,
+    ) -> tuple[dict, bool]:
+        normalized_latitude = None
+        normalized_longitude = None
+        if location_latitude != 0.0 or location_longitude != 0.0:
+            normalized_latitude = location_latitude
+            normalized_longitude = location_longitude
+        rec, deduped = await self._repo.submit_selfie_liveness_job_atomic(
+            attempt_id=attempt_id,
+            user_id=user_id,
+            s3_bucket=s3_bucket,
+            s3_key=s3_key,
+            video_sha256=video_sha256,
+            challenge_sequence=challenge_sequence,
+            challenge_nonce=challenge_nonce,
+            challenge_expires_at=challenge_expires_at,
+            prompt_timing_windows=prompt_timing_windows,
+            ml_kit_telemetry=ml_kit_telemetry,
+            client_capture_started_at=client_capture_started_at,
+            client_capture_completed_at=client_capture_completed_at,
+            client_request_id=client_request_id,
+            force_rerun=force_rerun,
+            location_latitude=normalized_latitude,
+            location_longitude=normalized_longitude,
+        )
+        row = self._record_to_dict(rec)
         if not deduped or row["status"] == "queued":
             await self._publish_submitted(row)
         return row, deduped
@@ -132,6 +181,15 @@ class JobService:
             "deduplicated": bool(rec["deduplicated"]),
             "error_message": rec["error_message"] or "",
             "result_json": rec["result_json"],
+            "attempt_id": rec.get("attempt_id") or "",
+            "video_sha256": rec.get("video_sha256") or "",
+            "challenge_sequence": rec.get("challenge_sequence") or [],
+            "challenge_nonce": rec.get("challenge_nonce") or "",
+            "challenge_expires_at": int(rec["challenge_expires_at"].timestamp()) if rec.get("challenge_expires_at") else 0,
+            "prompt_timing_windows": rec.get("prompt_timing_windows") or [],
+            "ml_kit_telemetry_json": rec.get("ml_kit_telemetry_json") or {},
+            "client_capture_started_at": int(rec["client_capture_started_at"].timestamp()) if rec.get("client_capture_started_at") else 0,
+            "client_capture_completed_at": int(rec["client_capture_completed_at"].timestamp()) if rec.get("client_capture_completed_at") else 0,
             "location_latitude": float(rec["location_latitude"]) if rec.get("location_latitude") is not None else None,
             "location_longitude": float(rec["location_longitude"]) if rec.get("location_longitude") is not None else None,
             "created_at": int(rec["created_at"].timestamp()) if rec["created_at"] else 0,

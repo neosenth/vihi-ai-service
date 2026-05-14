@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS ai_analysis_jobs (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     started_at TIMESTAMPTZ,
     completed_at TIMESTAMPTZ,
-    CONSTRAINT ai_analysis_jobs_job_type_chk CHECK (job_type IN ('normal_post', 'gig_post')),
+    CONSTRAINT ai_analysis_jobs_job_type_chk CHECK (job_type IN ('normal_post', 'gig_post', 'selfie_liveness')),
     CONSTRAINT ai_analysis_jobs_status_chk CHECK (status IN ('queued', 'processing', 'succeeded', 'failed', 'cancelled'))
 );
 

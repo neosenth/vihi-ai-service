@@ -7,7 +7,8 @@ from typing import Any, Final
 
 JOB_TYPE_NORMAL_POST: Final[str] = "normal_post"
 JOB_TYPE_GIG_POST: Final[str] = "gig_post"
-SUPPORTED_JOB_TYPES: Final[frozenset[str]] = frozenset({JOB_TYPE_NORMAL_POST, JOB_TYPE_GIG_POST})
+JOB_TYPE_SELFIE_LIVENESS: Final[str] = "selfie_liveness"
+SUPPORTED_JOB_TYPES: Final[frozenset[str]] = frozenset({JOB_TYPE_NORMAL_POST, JOB_TYPE_GIG_POST, JOB_TYPE_SELFIE_LIVENESS})
 
 SUPPORTED_AUDIO_LOCALES: Final[tuple[str, ...]] = (
     "en-IN",
@@ -111,16 +112,61 @@ GIG_POST_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
     },
 }
 
+SELFIE_LIVENESS_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "required": [
+        "result",
+        "score",
+        "face_count",
+        "challenge_completed",
+        "observed_sequence",
+        "step_confidences",
+        "quality_score",
+        "spoof_suspicion_score",
+        "spoof_signals",
+        "failure_code",
+        "failure_reasons",
+    ],
+    "properties": {
+        "result": {"type": "string", "enum": ["PASS", "FAIL"]},
+        "score": {"type": "number", "minimum": 0, "maximum": 1},
+        "face_count": {"type": "integer", "minimum": 0},
+        "challenge_completed": {"type": "boolean"},
+        "observed_sequence": {
+            "type": "array",
+            "items": {"type": "string", "enum": ["center", "look_left", "look_right"]},
+        },
+        "step_confidences": {
+            "type": "array",
+            "items": {"type": "number", "minimum": 0, "maximum": 1},
+        },
+        "quality_score": {"type": "number", "minimum": 0, "maximum": 1},
+        "spoof_suspicion_score": {"type": "number", "minimum": 0, "maximum": 1},
+        "spoof_signals": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
+        # Gemini response_schema cannot express empty-or-enum cleanly here. The
+        # validator below enforces the value.
+        "failure_code": {"type": "string"},
+        "failure_reasons": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
+    },
+}
+
 ANALYSIS_RESPONSE_SCHEMAS: Final[dict[str, dict[str, Any]]] = {
     JOB_TYPE_NORMAL_POST: NORMAL_POST_RESPONSE_SCHEMA,
     JOB_TYPE_GIG_POST: GIG_POST_RESPONSE_SCHEMA,
+    JOB_TYPE_SELFIE_LIVENESS: SELFIE_LIVENESS_RESPONSE_SCHEMA,
 }
 
 
 def normalize_job_type(value: str) -> str:
     normalized = str(value or "").strip().lower().replace("-", "_")
     if normalized not in SUPPORTED_JOB_TYPES:
-        raise ValueError("job_type must be normal_post or gig_post")
+        raise ValueError("job_type must be normal_post, gig_post, or selfie_liveness")
     return normalized
 
 
@@ -129,6 +175,9 @@ def validate_analysis_result(payload: object, job_type: str) -> dict[str, Any]:
         raise ValueError("analysis result must be a JSON object")
 
     normalized_job_type = normalize_job_type(job_type)
+    if normalized_job_type == JOB_TYPE_SELFIE_LIVENESS:
+        return _validate_selfie_liveness_result(payload)
+
     expected_payload_keys = {"audio_language", normalized_job_type}
     _require_exact_keys(payload, expected_payload_keys, "analysis result")
 
@@ -249,6 +298,74 @@ def _validate_gig_post_result(payload: object) -> dict[str, Any]:
     }
 
 
+def _validate_selfie_liveness_result(payload: object) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("selfie_liveness result must be a JSON object")
+    _require_exact_keys(
+        payload,
+        {
+            "result",
+            "score",
+            "face_count",
+            "challenge_completed",
+            "observed_sequence",
+            "step_confidences",
+            "quality_score",
+            "spoof_suspicion_score",
+            "spoof_signals",
+            "failure_code",
+            "failure_reasons",
+        },
+        "selfie_liveness",
+    )
+
+    result = str(payload["result"] or "").strip().upper()
+    if result not in {"PASS", "FAIL"}:
+        raise ValueError("selfie_liveness.result must be PASS or FAIL")
+
+    face_count = payload["face_count"]
+    if isinstance(face_count, bool) or not isinstance(face_count, int) or face_count < 0:
+        raise ValueError("selfie_liveness.face_count must be a non-negative integer")
+
+    observed_sequence = _validated_string_array_preserve_order(
+        payload["observed_sequence"],
+        "selfie_liveness.observed_sequence",
+    )
+    allowed_actions = {"center", "look_left", "look_right"}
+    for action in observed_sequence:
+        if action not in allowed_actions:
+            raise ValueError("selfie_liveness.observed_sequence contains an unsupported action")
+
+    step_confidences = _validated_confidence_array(
+        payload["step_confidences"],
+        "selfie_liveness.step_confidences",
+    )
+    spoof_signals = _validated_string_array(payload["spoof_signals"], "selfie_liveness.spoof_signals")
+    failure_reasons = _validated_string_array(payload["failure_reasons"], "selfie_liveness.failure_reasons")
+    failure_code = str(payload["failure_code"] or "").strip().lower()
+    if result == "FAIL" and not failure_code:
+        raise ValueError("selfie_liveness.failure_code is required when result is FAIL")
+    if result == "PASS" and failure_code:
+        raise ValueError("selfie_liveness.failure_code must be empty when result is PASS")
+
+    return {
+        "result": result,
+        "score": _validated_confidence(payload["score"], "selfie_liveness.score"),
+        "face_count": face_count,
+        "challenge_completed": _validated_bool(payload["challenge_completed"], "selfie_liveness.challenge_completed"),
+        "observed_sequence": observed_sequence,
+        "step_confidences": step_confidences,
+        "quality_score": _validated_confidence(payload["quality_score"], "selfie_liveness.quality_score"),
+        "spoof_suspicion_score": _validated_confidence(
+            payload["spoof_suspicion_score"],
+            "selfie_liveness.spoof_suspicion_score",
+        ),
+        "spoof_signals": spoof_signals,
+        "failure_code": failure_code,
+        "failure_reasons": failure_reasons,
+    }
+
+
 def _require_exact_keys(payload: dict[str, Any], expected: set[str], scope: str) -> None:
     keys = set(payload.keys())
     missing = sorted(expected - keys)
@@ -276,6 +393,23 @@ def _validated_string_array(value: object, field_name: str) -> list[str]:
         if cleaned and cleaned not in out:
             out.append(cleaned)
     return out
+
+
+def _validated_string_array_preserve_order(value: object, field_name: str) -> list[str]:
+    if not isinstance(value, list):
+        raise ValueError(f"{field_name} must be an array of strings")
+    out: list[str] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(f"{field_name}[{index}] must be a non-empty string")
+        out.append(item.strip())
+    return out
+
+
+def _validated_confidence_array(value: object, field_name: str) -> list[float]:
+    if not isinstance(value, list):
+        raise ValueError(f"{field_name} must be an array of numbers")
+    return [_validated_confidence(item, f"{field_name}[{index}]") for index, item in enumerate(value)]
 
 
 def _validated_bool(value: object, field_name: str) -> bool:
