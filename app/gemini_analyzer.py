@@ -310,21 +310,20 @@ Return exactly:
 
 
 def _build_selfie_liveness_prompt(latitude: float | None, longitude: float | None, context: dict) -> str:
-    challenge_sequence = context.get("challenge_sequence") or []
-    prompt_windows = context.get("prompt_timing_windows") or []
+    liveness_mode = str(context.get("liveness_mode") or "")
+    capture_profile_version = str(context.get("capture_profile_version") or "")
     ml_kit_telemetry = context.get("ml_kit_telemetry") or {}
-    challenge_text = json.dumps(challenge_sequence, ensure_ascii=True)
-    windows_text = json.dumps(prompt_windows, ensure_ascii=True)
     telemetry_text = json.dumps(ml_kit_telemetry, ensure_ascii=True)[:12000]
     return f"""
 You are an internal fraud-prevention video reviewer for VIHI selfie verification.
-Your job is to inspect the uploaded front-camera challenge video and return a strict JSON assessment.
+Your job is to inspect the uploaded front-camera passive selfie video and return a strict JSON assessment.
 
 This is NOT biometric identity verification. Do not identify the person. Do not infer protected attributes, caste, religion, health, wealth, emotion, age, gender, or identity.
 
-EXPECTED CHALLENGE:
-- challenge_sequence: {challenge_text}
-- prompt_timing_windows_ms: {windows_text}
+CAPTURE PROFILE:
+- liveness_mode: {liveness_mode}
+- capture_profile_version: {capture_profile_version}
+- expected capture: passive ML Kit guided selfie video, no guided head-turn sequence.
 
 LOCATION CONTEXT:
 {_location_context(latitude, longitude)}
@@ -334,19 +333,21 @@ CLIENT ML KIT TELEMETRY:
 {telemetry_text}
 
 PASS ONLY IF ALL HARD GATES PASS:
-- exactly one visible human face is present through the required prompt windows
-- the person performs the expected challenge sequence in order
+- exactly one visible human face is present for most of the capture
+- the ML Kit telemetry shows acceptable framing, stable face tracking, and passive liveness evidence such as a natural blink or small continuous head/face motion
+- the video content agrees with ML Kit telemetry timing, face count, framing, blink/motion, and quality summary
 - head/face movement appears continuous and natural, not a static photo or obvious replay
 - video is not too dark, too blurry, too short, abruptly cut, or heavily occluded
 - there are no obvious spoof signals such as a printed photo, another phone/screen, static image, reflection-based replay, edited media, or multiple faces
-- step confidences, quality_score, and final score are high enough for an automated fraud-prevention gate
+- step_confidences can represent passive gates in this order: face_quality, tracking_stability, passive_liveness, telemetry_video_match
+- quality_score and final score are high enough for an automated fraud-prevention gate
 
 FAIL IF UNCERTAIN:
-- If the video is inconclusive, ambiguous, low-quality, or you cannot verify the sequence, return result "FAIL".
+- If the video is inconclusive, ambiguous, low-quality, or telemetry disagrees with the video, return result "FAIL".
 - There is no manual review result.
 
 SCORING:
-- score is your normalized confidence that the video passed the challenge and is not an obvious spoof.
+- score is your normalized confidence that the video passed passive liveness and is not an obvious spoof.
 - quality_score measures lighting, blur, framing, duration, and visibility.
 - spoof_suspicion_score is 0 when no spoof signal is visible and 1 when spoofing is obvious.
 
@@ -357,8 +358,8 @@ Return exactly:
   "result": "PASS",
   "score": 0.0,
   "face_count": 1,
-  "challenge_completed": true,
-  "observed_sequence": ["center", "look_left", "look_right", "center"],
+  "liveness_completed": true,
+  "observed_sequence": ["face_quality", "tracking_stability", "passive_liveness", "telemetry_video_match"],
   "step_confidences": [0.0, 0.0, 0.0, 0.0],
   "quality_score": 0.0,
   "spoof_suspicion_score": 0.0,
@@ -370,8 +371,8 @@ Return exactly:
 Allowed failure_code values when result is FAIL:
 - no_face
 - multiple_faces
-- challenge_not_completed
-- wrong_sequence
+- passive_liveness_failed
+- telemetry_mismatch
 - poor_quality
 - video_too_short
 - suspected_spoof

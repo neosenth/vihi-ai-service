@@ -44,13 +44,8 @@ class InternalAIHandler(InternalAIService):
             s3_bucket=request.s3_bucket,
             s3_key=request.s3_key,
             video_sha256=request.video_sha256,
-            challenge_sequence=list(request.challenge_sequence),
-            challenge_nonce=request.challenge_nonce,
-            challenge_expires_at=request.challenge_expires_at,
-            prompt_timing_windows=[
-                {"action": w.action, "start_ms": w.start_ms, "end_ms": w.end_ms}
-                for w in request.prompt_timing_windows
-            ],
+            liveness_mode=request.liveness_mode,
+            capture_profile_version=request.capture_profile_version,
             ml_kit_telemetry=_decode_json_object(request.ml_kit_telemetry_json, "ml_kit_telemetry_json"),
             client_capture_started_at=request.client_capture_started_at,
             client_capture_completed_at=request.client_capture_completed_at,
@@ -90,7 +85,8 @@ class InternalAIHandler(InternalAIService):
             "s3_bucket": request.s3_bucket,
             "s3_key": request.s3_key,
             "video_sha256": request.video_sha256,
-            "challenge_nonce": request.challenge_nonce,
+            "liveness_mode": request.liveness_mode,
+            "capture_profile_version": request.capture_profile_version,
         }
         missing = [name for name, value in required.items() if not str(value or "").strip()]
         if missing:
@@ -99,10 +95,10 @@ class InternalAIHandler(InternalAIService):
             raise ConnectError(Code.PERMISSION_DENIED, "invalid liveness video bucket")
         if not request.s3_key.startswith("verification/selfie/") or ".." in request.s3_key:
             raise ConnectError(Code.PERMISSION_DENIED, "invalid liveness video object key")
-        if len(request.challenge_sequence) < 3:
-            raise ConnectError(Code.INVALID_ARGUMENT, "challenge_sequence is too short")
-        if not request.prompt_timing_windows:
-            raise ConnectError(Code.INVALID_ARGUMENT, "prompt_timing_windows is required")
+        if request.liveness_mode != "passive_mlkit":
+            raise ConnectError(Code.INVALID_ARGUMENT, "unsupported liveness_mode")
+        if request.capture_profile_version != "selfie-passive-mlkit-v2":
+            raise ConnectError(Code.INVALID_ARGUMENT, "unsupported capture_profile_version")
         if request.client_capture_completed_at and request.client_capture_started_at:
             if request.client_capture_completed_at <= request.client_capture_started_at:
                 raise ConnectError(Code.INVALID_ARGUMENT, "capture timestamps are invalid")
@@ -111,8 +107,8 @@ class InternalAIHandler(InternalAIService):
 
 def _decode_json_object(raw: str, field_name: str) -> dict[str, Any]:
     if not raw:
-        return {}
-    if len(raw) > 64_000:
+        raise ConnectError(Code.INVALID_ARGUMENT, f"{field_name} is required")
+    if len(raw) > 256_000:
         raise ConnectError(Code.INVALID_ARGUMENT, f"{field_name} is too large")
     try:
         decoded = json.loads(raw)
@@ -121,4 +117,3 @@ def _decode_json_object(raw: str, field_name: str) -> dict[str, Any]:
     if not isinstance(decoded, dict):
         raise ConnectError(Code.INVALID_ARGUMENT, f"{field_name} must be a JSON object")
     return decoded
-

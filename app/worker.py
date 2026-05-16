@@ -288,10 +288,8 @@ def _liveness_context(data: dict) -> dict:
     return {
         "attempt_id": data.get("attempt_id", ""),
         "video_sha256": data.get("video_sha256", ""),
-        "challenge_sequence": data.get("challenge_sequence") or [],
-        "challenge_nonce": data.get("challenge_nonce", ""),
-        "challenge_expires_at": data.get("challenge_expires_at", 0),
-        "prompt_timing_windows": data.get("prompt_timing_windows") or [],
+        "liveness_mode": data.get("liveness_mode", ""),
+        "capture_profile_version": data.get("capture_profile_version", ""),
         "ml_kit_telemetry": telemetry,
         "client_capture_started_at": data.get("client_capture_started_at", 0),
         "client_capture_completed_at": data.get("client_capture_completed_at", 0),

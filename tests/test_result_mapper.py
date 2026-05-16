@@ -140,8 +140,13 @@ class ResultMapperTest(unittest.TestCase):
                 "result": "PASS",
                 "score": 0.91,
                 "face_count": 1,
-                "challenge_completed": True,
-                "observed_sequence": ["center", "look_left", "look_right", "center"],
+                "liveness_completed": True,
+                "observed_sequence": [
+                    "face_quality",
+                    "tracking_stability",
+                    "passive_liveness",
+                    "telemetry_video_match",
+                ],
                 "step_confidences": [0.95, 0.88, 0.9, 0.94],
                 "quality_score": 0.87,
                 "spoof_suspicion_score": 0.08,
@@ -158,7 +163,16 @@ class ResultMapperTest(unittest.TestCase):
         self.assertEqual(job.status, ai_pb2.SELFIE_LIVENESS_ANALYSIS_JOB_STATUS_SUCCEEDED)
         self.assertEqual(job.result.decision, ai_pb2.SELFIE_LIVENESS_ANALYSIS_DECISION_PASS)
         self.assertAlmostEqual(job.result.score, 0.91, places=5)
-        self.assertEqual(list(job.result.observed_sequence), ["center", "look_left", "look_right", "center"])
+        self.assertTrue(job.result.liveness_completed)
+        self.assertEqual(
+            list(job.result.observed_sequence),
+            [
+                "face_quality",
+                "tracking_stability",
+                "passive_liveness",
+                "telemetry_video_match",
+            ],
+        )
 
 
 if __name__ == "__main__":

@@ -154,7 +154,7 @@ def selfie_liveness_result_to_proto(result: dict) -> ai_pb2.SelfieLivenessAnalys
         decision=decision,
         score=float(result["score"]),
         face_count=int(result["face_count"]),
-        challenge_completed=bool(result["challenge_completed"]),
+        liveness_completed=bool(result["liveness_completed"]),
         observed_sequence=result["observed_sequence"],
         step_confidences=[float(value) for value in result["step_confidences"]],
         quality_score=float(result["quality_score"]),

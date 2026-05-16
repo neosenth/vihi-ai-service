@@ -118,7 +118,7 @@ SELFIE_LIVENESS_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
         "result",
         "score",
         "face_count",
-        "challenge_completed",
+        "liveness_completed",
         "observed_sequence",
         "step_confidences",
         "quality_score",
@@ -131,10 +131,24 @@ SELFIE_LIVENESS_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
         "result": {"type": "string", "enum": ["PASS", "FAIL"]},
         "score": {"type": "number", "minimum": 0, "maximum": 1},
         "face_count": {"type": "integer", "minimum": 0},
-        "challenge_completed": {"type": "boolean"},
+        "liveness_completed": {"type": "boolean"},
         "observed_sequence": {
             "type": "array",
-            "items": {"type": "string", "enum": ["center", "look_left", "look_right"]},
+            "items": {
+                "type": "string",
+                "enum": [
+                    "face_quality",
+                    "tracking_stability",
+                    "passive_liveness",
+                    "telemetry_video_match",
+                    "blink",
+                    "motion_detected",
+                    "face_lost",
+                    "multiple_faces",
+                    "fallback_blink_prompted",
+                    "look_straight",
+                ],
+            },
         },
         "step_confidences": {
             "type": "array",
@@ -307,7 +321,7 @@ def _validate_selfie_liveness_result(payload: object) -> dict[str, Any]:
             "result",
             "score",
             "face_count",
-            "challenge_completed",
+            "liveness_completed",
             "observed_sequence",
             "step_confidences",
             "quality_score",
@@ -331,7 +345,18 @@ def _validate_selfie_liveness_result(payload: object) -> dict[str, Any]:
         payload["observed_sequence"],
         "selfie_liveness.observed_sequence",
     )
-    allowed_actions = {"center", "look_left", "look_right"}
+    allowed_actions = {
+        "face_quality",
+        "tracking_stability",
+        "passive_liveness",
+        "telemetry_video_match",
+        "blink",
+        "motion_detected",
+        "face_lost",
+        "multiple_faces",
+        "fallback_blink_prompted",
+        "look_straight",
+    }
     for action in observed_sequence:
         if action not in allowed_actions:
             raise ValueError("selfie_liveness.observed_sequence contains an unsupported action")
@@ -352,7 +377,7 @@ def _validate_selfie_liveness_result(payload: object) -> dict[str, Any]:
         "result": result,
         "score": _validated_confidence(payload["score"], "selfie_liveness.score"),
         "face_count": face_count,
-        "challenge_completed": _validated_bool(payload["challenge_completed"], "selfie_liveness.challenge_completed"),
+        "liveness_completed": _validated_bool(payload["liveness_completed"], "selfie_liveness.liveness_completed"),
         "observed_sequence": observed_sequence,
         "step_confidences": step_confidences,
         "quality_score": _validated_confidence(payload["quality_score"], "selfie_liveness.quality_score"),

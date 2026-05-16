@@ -11,10 +11,7 @@ ALTER TABLE ai_analysis_jobs
     DROP COLUMN IF EXISTS client_capture_completed_at,
     DROP COLUMN IF EXISTS client_capture_started_at,
     DROP COLUMN IF EXISTS ml_kit_telemetry_json,
-    DROP COLUMN IF EXISTS prompt_timing_windows,
-    DROP COLUMN IF EXISTS challenge_expires_at,
-    DROP COLUMN IF EXISTS challenge_nonce,
-    DROP COLUMN IF EXISTS challenge_sequence,
+    DROP COLUMN IF EXISTS capture_profile_version,
+    DROP COLUMN IF EXISTS liveness_mode,
     DROP COLUMN IF EXISTS video_sha256,
     DROP COLUMN IF EXISTS attempt_id;
-
