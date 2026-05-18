@@ -17,6 +17,13 @@ def _env_int(key: str, default: int) -> int:
     return int(raw)
 
 
+def _env_float(key: str, default: float) -> float:
+    raw = os.getenv(key)
+    if raw is None or raw == "":
+        return default
+    return float(raw)
+
+
 def _env_bool(key: str, default: bool) -> bool:
     raw = os.getenv(key)
     if raw is None or raw == "":
@@ -77,6 +84,18 @@ class GeminiConfig:
 
 
 @dataclass
+class FaceMatchConfig:
+    provider: str = "aws_rekognition"
+    aws_region: str = "ap-south-1"
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
+    min_similarity: float = 90.0
+    min_face_confidence: float = 95.0
+    quality_filter: str = "AUTO"
+    max_image_bytes: int = 5 * 1024 * 1024
+
+
+@dataclass
 class WorkerConfig:
     concurrency: int = 2
     ack_progress_interval_seconds: int = 10
@@ -90,6 +109,7 @@ class Config:
     nats: NatsConfig = field(default_factory=NatsConfig)
     service: ServiceConfig = field(default_factory=ServiceConfig)
     gemini: GeminiConfig = field(default_factory=GeminiConfig)
+    face_match: FaceMatchConfig = field(default_factory=FaceMatchConfig)
     worker: WorkerConfig = field(default_factory=WorkerConfig)
 
 
@@ -144,6 +164,16 @@ def load_config(*, require_worker_dependencies: bool = False) -> Config:
             api_key=_env("GEMINI_API_KEY", ""),
             model=_env("GEMINI_MODEL", "gemini-2.5-flash"),
         ),
+        face_match=FaceMatchConfig(
+            provider=_env("FACE_MATCH_PROVIDER", "aws_rekognition"),
+            aws_region=_env("AWS_REKOGNITION_REGION", "ap-south-1"),
+            aws_access_key_id=_env("AWS_REKOGNITION_ACCESS_KEY_ID", ""),
+            aws_secret_access_key=_env("AWS_REKOGNITION_SECRET_ACCESS_KEY", ""),
+            min_similarity=_env_float("FACE_MATCH_MIN_SIMILARITY", 90.0),
+            min_face_confidence=_env_float("FACE_MATCH_MIN_FACE_CONFIDENCE", 95.0),
+            quality_filter=_env("FACE_MATCH_QUALITY_FILTER", "AUTO").strip().upper(),
+            max_image_bytes=_env_int("FACE_MATCH_MAX_IMAGE_BYTES", 5 * 1024 * 1024),
+        ),
         worker=WorkerConfig(
             concurrency=_env_int("WORKER_CONCURRENCY", 2),
             ack_progress_interval_seconds=_env_int("WORKER_ACK_PROGRESS_INTERVAL_SECONDS", 10),
@@ -182,3 +212,20 @@ def _validate(cfg: Config, *, require_worker_dependencies: bool) -> None:
         raise ValueError("WORKER_ACK_PROGRESS_INTERVAL_SECONDS must be >= 1")
     if require_worker_dependencies and not cfg.gemini.api_key:
         raise ValueError("GEMINI_API_KEY is required")
+    if cfg.face_match.provider != "aws_rekognition":
+        raise ValueError("FACE_MATCH_PROVIDER must be aws_rekognition")
+    if cfg.face_match.min_similarity < 0 or cfg.face_match.min_similarity > 100:
+        raise ValueError("FACE_MATCH_MIN_SIMILARITY must be between 0 and 100")
+    if cfg.face_match.min_face_confidence < 0 or cfg.face_match.min_face_confidence > 100:
+        raise ValueError("FACE_MATCH_MIN_FACE_CONFIDENCE must be between 0 and 100")
+    if cfg.face_match.quality_filter not in {"NONE", "AUTO", "LOW", "MEDIUM", "HIGH"}:
+        raise ValueError("FACE_MATCH_QUALITY_FILTER must be NONE, AUTO, LOW, MEDIUM, or HIGH")
+    if cfg.face_match.max_image_bytes <= 0:
+        raise ValueError("FACE_MATCH_MAX_IMAGE_BYTES must be positive")
+    if require_worker_dependencies:
+        if not cfg.face_match.aws_access_key_id:
+            raise ValueError("AWS_REKOGNITION_ACCESS_KEY_ID is required")
+        if not cfg.face_match.aws_secret_access_key:
+            raise ValueError("AWS_REKOGNITION_SECRET_ACCESS_KEY is required")
+        if not cfg.face_match.aws_region:
+            raise ValueError("AWS_REKOGNITION_REGION is required")

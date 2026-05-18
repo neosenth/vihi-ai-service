@@ -115,6 +115,43 @@ class JobService:
             await self._publish_submitted(row)
         return row, deduped
 
+    async def submit_government_id_face_match_job(
+        self,
+        *,
+        attempt_id: str,
+        user_id: str,
+        selfie_artifact_id: str,
+        aadhaar_portrait_artifact_id: str,
+        selfie_s3_bucket: str,
+        selfie_s3_key: str,
+        aadhaar_portrait_s3_bucket: str,
+        aadhaar_portrait_s3_key: str,
+        provider: str,
+        min_similarity: float,
+        metadata: dict[str, Any],
+        client_request_id: str,
+        force_rerun: bool,
+    ) -> tuple[dict, bool]:
+        rec, deduped = await self._repo.submit_government_id_face_match_job_atomic(
+            attempt_id=attempt_id,
+            user_id=user_id,
+            selfie_artifact_id=selfie_artifact_id,
+            aadhaar_portrait_artifact_id=aadhaar_portrait_artifact_id,
+            selfie_s3_bucket=selfie_s3_bucket,
+            selfie_s3_key=selfie_s3_key,
+            aadhaar_portrait_s3_bucket=aadhaar_portrait_s3_bucket,
+            aadhaar_portrait_s3_key=aadhaar_portrait_s3_key,
+            provider=provider,
+            min_similarity=min_similarity,
+            metadata=metadata,
+            client_request_id=client_request_id,
+            force_rerun=force_rerun,
+        )
+        row = self._record_to_dict(rec)
+        if not deduped or row["status"] == "queued":
+            await self._publish_submitted(row)
+        return row, deduped
+
     async def get_job(self, job_id: str) -> dict | None:
         row = await self._repo.get_job(job_id)
         if not row:
@@ -182,6 +219,24 @@ class JobService:
             "liveness_mode": rec.get("liveness_mode") or "",
             "capture_profile_version": rec.get("capture_profile_version") or "",
             "ml_kit_telemetry_json": rec.get("ml_kit_telemetry_json") or {},
+            "face_match_selfie_artifact_id": rec.get("face_match_selfie_artifact_id") or "",
+            "face_match_aadhaar_portrait_artifact_id": rec.get("face_match_aadhaar_portrait_artifact_id") or "",
+            "face_match_selfie_s3_bucket": rec.get("face_match_selfie_s3_bucket") or "",
+            "face_match_selfie_s3_key": rec.get("face_match_selfie_s3_key") or "",
+            "face_match_aadhaar_portrait_s3_bucket": rec.get("face_match_aadhaar_portrait_s3_bucket") or "",
+            "face_match_aadhaar_portrait_s3_key": rec.get("face_match_aadhaar_portrait_s3_key") or "",
+            "face_match_provider": rec.get("face_match_provider") or "",
+            "face_match_min_similarity": float(rec["face_match_min_similarity"]) if rec.get("face_match_min_similarity") is not None else 0.0,
+            "face_match_metadata_json": rec.get("face_match_metadata_json") or {},
+            "face_match_similarity": float(rec["face_match_similarity"]) if rec.get("face_match_similarity") is not None else 0.0,
+            "face_match_selfie_face_count": int(rec["face_match_selfie_face_count"]) if rec.get("face_match_selfie_face_count") is not None else 0,
+            "face_match_aadhaar_face_count": int(rec["face_match_aadhaar_face_count"]) if rec.get("face_match_aadhaar_face_count") is not None else 0,
+            "face_match_selfie_face_confidence": float(rec["face_match_selfie_face_confidence"]) if rec.get("face_match_selfie_face_confidence") is not None else 0.0,
+            "face_match_aadhaar_face_confidence": float(rec["face_match_aadhaar_face_confidence"]) if rec.get("face_match_aadhaar_face_confidence") is not None else 0.0,
+            "face_match_quality_filter": rec.get("face_match_quality_filter") or "",
+            "face_match_failure_code": rec.get("face_match_failure_code") or "",
+            "face_match_failure_reasons": rec.get("face_match_failure_reasons") or [],
+            "face_match_provider_response_summary": rec.get("face_match_provider_response_summary") or {},
             "client_capture_started_at": int(rec["client_capture_started_at"].timestamp()) if rec.get("client_capture_started_at") else 0,
             "client_capture_completed_at": int(rec["client_capture_completed_at"].timestamp()) if rec.get("client_capture_completed_at") else 0,
             "location_latitude": float(rec["location_latitude"]) if rec.get("location_latitude") is not None else None,

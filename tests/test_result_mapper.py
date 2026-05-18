@@ -6,7 +6,13 @@ import ai.v1.ai_pb2 as ai_pb2
 import gig.v1.gig_pb2 as gig_pb2
 
 from app.analysis_contract import normalize_audio_locale
-from app.result_mapper import gig_type_to_proto, to_proto_job, to_proto_selfie_liveness_job, urgency_to_proto
+from app.result_mapper import (
+    gig_type_to_proto,
+    to_proto_government_id_face_match_job,
+    to_proto_job,
+    to_proto_selfie_liveness_job,
+    urgency_to_proto,
+)
 
 
 def _row(*, status: str = "succeeded", job_type: str = "gig_post", result_json: dict | None = None) -> dict:
@@ -173,6 +179,46 @@ class ResultMapperTest(unittest.TestCase):
                 "telemetry_video_match",
             ],
         )
+
+    def test_to_proto_government_id_face_match_job_maps_pass_result(self) -> None:
+        row = _row(
+            job_type="government_id_face_match",
+            result_json={
+                "result": "PASS",
+                "similarity": 94.7,
+                "selfie_face_count": 1,
+                "aadhaar_face_count": 1,
+                "selfie_face_confidence": 99.0,
+                "aadhaar_face_confidence": 98.6,
+                "provider": "aws_rekognition",
+                "quality_filter": "AUTO",
+                "failure_code": "",
+                "failure_reasons": [],
+                "provider_response_summary": {
+                    "compare_faces_match_count": 1,
+                    "max_similarity": 94.7,
+                },
+            },
+        )
+        row.update({
+            "attempt_id": "attempt-1",
+            "face_match_selfie_artifact_id": "selfie-artifact-1",
+            "face_match_aadhaar_portrait_artifact_id": "aadhaar-portrait-1",
+            "face_match_selfie_s3_bucket": "verification-bucket",
+            "face_match_selfie_s3_key": "verification/selfie/user/attempt/selfie.jpg",
+            "face_match_aadhaar_portrait_s3_bucket": "verification-bucket",
+            "face_match_aadhaar_portrait_s3_key": "verification/provider/digio/user/attempt/aadhaar.jpg",
+            "face_match_provider": "aws_rekognition",
+            "face_match_min_similarity": 90.0,
+        })
+
+        job = to_proto_government_id_face_match_job(row)
+
+        self.assertEqual(job.status, ai_pb2.GOVERNMENT_ID_FACE_MATCH_JOB_STATUS_SUCCEEDED)
+        self.assertEqual(job.result.decision, ai_pb2.GOVERNMENT_ID_FACE_MATCH_DECISION_PASS)
+        self.assertAlmostEqual(job.result.similarity, 94.7, places=5)
+        self.assertEqual(job.result.selfie_face_count, 1)
+        self.assertEqual(job.provider, "aws_rekognition")
 
 
 if __name__ == "__main__":

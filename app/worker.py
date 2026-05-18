@@ -12,14 +12,16 @@ from typing import Any
 from uuid import uuid4
 
 import boto3
+from botocore.config import Config as BotoConfig
 from nats.aio.client import Client as NATS
 from nats.aio.msg import Msg
 from nats.errors import TimeoutError as NATSTimeoutError
 from nats.js.client import JetStreamContext
 
-from app.analysis_contract import JOB_TYPE_SELFIE_LIVENESS, normalize_job_type
+from app.analysis_contract import JOB_TYPE_GOVERNMENT_ID_FACE_MATCH, JOB_TYPE_SELFIE_LIVENESS, normalize_job_type
 from app.config import load_config
 from app.gemini_analyzer import GeminiAnalyzer
+from app.rekognition_face_matcher import FaceMatchInput, RekognitionFaceMatcher
 from app.repository.job_repository import JobRepository
 
 
@@ -45,6 +47,18 @@ async def run() -> None:
         region_name=cfg.s3.region,
         aws_access_key_id=cfg.s3.access_key_id,
         aws_secret_access_key=cfg.s3.secret_access_key,
+    )
+    rekognition = boto3.client(
+        "rekognition",
+        region_name=cfg.face_match.aws_region,
+        aws_access_key_id=cfg.face_match.aws_access_key_id,
+        aws_secret_access_key=cfg.face_match.aws_secret_access_key,
+        config=BotoConfig(retries={"max_attempts": 3, "mode": "standard"}),
+    )
+    face_matcher = RekognitionFaceMatcher(
+        rekognition,
+        min_face_confidence=cfg.face_match.min_face_confidence,
+        quality_filter=cfg.face_match.quality_filter,
     )
 
     nc = NATS()
@@ -88,6 +102,7 @@ async def run() -> None:
                         cfg=cfg,
                         s3=s3,
                         analyzer=analyzer,
+                        face_matcher=face_matcher,
                     )
                 )
                 in_flight.add(task)
@@ -123,10 +138,10 @@ def _sanitize_error_message(exc: Exception, max_len: int = 500) -> str:
 def _validate_s3_key(s3_key: str, job_type: str) -> None:
     if not s3_key or ".." in s3_key:
         raise ValueError("invalid s3_key")
-    if job_type == JOB_TYPE_SELFIE_LIVENESS:
+    if job_type in {JOB_TYPE_SELFIE_LIVENESS, JOB_TYPE_GOVERNMENT_ID_FACE_MATCH}:
         parts = s3_key.split("/")
         if len(parts) < 6 or parts[0] != "verification" or parts[1] != "selfie":
-            raise ValueError("invalid selfie liveness s3_key format")
+            raise ValueError("invalid verification selfie s3_key format")
         return
     type_segment = job_type.replace("_", "-")
     parts = s3_key.split("/")
@@ -153,6 +168,7 @@ async def _process_message(
     cfg,
     s3,
     analyzer: GeminiAnalyzer,
+    face_matcher: RekognitionFaceMatcher,
 ) -> None:
     data: dict[str, Any] = {}
     should_ack = False
@@ -188,11 +204,29 @@ async def _process_message(
             should_ack = True
             return
 
-        result = await _process_with_retry(s3=s3, analyzer=analyzer, data=data, job_type=job_type, max_attempts=3)
+        result = await _process_with_retry(
+            s3=s3,
+            analyzer=analyzer,
+            face_matcher=face_matcher,
+            cfg=cfg,
+            data=data,
+            job_type=job_type,
+            max_attempts=3,
+        )
         await repo.mark_succeeded(job_id, result)
         await js.publish(
             cfg.nats.subject_ai_events,
-            json.dumps(_event("ai.analysis.completed", cfg.server.service_name, {"job_id": job_id, "job_type": job_type})).encode("utf-8"),
+            json.dumps(
+                _event(
+                    "ai.analysis.completed",
+                    cfg.server.service_name,
+                    {
+                        "job_id": job_id,
+                        "job_type": job_type,
+                        "result": result,
+                    },
+                )
+            ).encode("utf-8"),
         )
         should_ack = True
     except Exception as exc:
@@ -231,10 +265,21 @@ async def _ack_progress_loop(msg: Msg, interval_seconds: int) -> None:
             logger.warning("Failed to send NATS ack progress: %s", exc)
 
 
-async def _process_with_retry(*, s3, analyzer: GeminiAnalyzer, data: dict, job_type: str, max_attempts: int) -> dict:
+async def _process_with_retry(
+    *,
+    s3,
+    analyzer: GeminiAnalyzer,
+    face_matcher: RekognitionFaceMatcher,
+    cfg,
+    data: dict,
+    job_type: str,
+    max_attempts: int,
+) -> dict:
     last_exc: Exception | None = None
     for attempt in range(1, max_attempts + 1):
         try:
+            if job_type == JOB_TYPE_GOVERNMENT_ID_FACE_MATCH:
+                return await _download_and_match_faces(s3, face_matcher, cfg, data)
             return await _download_and_analyze(s3, analyzer, data, job_type)
         except ValueError:
             raise
@@ -276,6 +321,48 @@ async def _download_and_analyze(s3, analyzer: GeminiAnalyzer, data: dict, job_ty
                 os.remove(tmp_path)
             except OSError:
                 logger.warning("Failed to remove temporary analysis file %s", tmp_path)
+
+
+async def _download_and_match_faces(s3, face_matcher: RekognitionFaceMatcher, cfg, data: dict) -> dict:
+    selfie_bucket = data.get("face_match_selfie_s3_bucket") or data.get("s3_bucket")
+    selfie_key = data.get("face_match_selfie_s3_key") or data.get("s3_key")
+    aadhaar_bucket = data.get("face_match_aadhaar_portrait_s3_bucket")
+    aadhaar_key = data.get("face_match_aadhaar_portrait_s3_key")
+    if not selfie_bucket or not selfie_key:
+        raise ValueError("selfie artifact object location is required")
+    if not aadhaar_bucket or not aadhaar_key:
+        raise ValueError("Aadhaar portrait object location is required")
+    if not str(selfie_key).startswith("verification/selfie/") or ".." in str(selfie_key):
+        raise ValueError("invalid selfie artifact object key")
+    if not str(aadhaar_key).startswith("verification/provider/digio/") or ".." in str(aadhaar_key):
+        raise ValueError("invalid Aadhaar portrait object key")
+
+    selfie_bytes = await _download_object_bytes(s3, selfie_bucket, selfie_key, cfg.face_match.max_image_bytes)
+    aadhaar_bytes = await _download_object_bytes(s3, aadhaar_bucket, aadhaar_key, cfg.face_match.max_image_bytes)
+    min_similarity = float(data.get("face_match_min_similarity") or cfg.face_match.min_similarity)
+    return await asyncio.to_thread(
+        face_matcher.compare,
+        FaceMatchInput(
+            selfie_bytes=selfie_bytes,
+            aadhaar_portrait_bytes=aadhaar_bytes,
+            min_similarity=min_similarity,
+        ),
+    )
+
+
+async def _download_object_bytes(s3, bucket: str, key: str, max_bytes: int) -> bytes:
+    def _read() -> bytes:
+        obj = s3.get_object(Bucket=bucket, Key=key)
+        body = obj["Body"]
+        try:
+            data = body.read(max_bytes + 1)
+        finally:
+            body.close()
+        if len(data) > max_bytes:
+            raise ValueError("face match image exceeds maximum size")
+        return data
+
+    return await asyncio.to_thread(_read)
 
 
 def _liveness_context(data: dict) -> dict:

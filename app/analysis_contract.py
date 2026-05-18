@@ -8,7 +8,13 @@ from typing import Any, Final
 JOB_TYPE_NORMAL_POST: Final[str] = "normal_post"
 JOB_TYPE_GIG_POST: Final[str] = "gig_post"
 JOB_TYPE_SELFIE_LIVENESS: Final[str] = "selfie_liveness"
-SUPPORTED_JOB_TYPES: Final[frozenset[str]] = frozenset({JOB_TYPE_NORMAL_POST, JOB_TYPE_GIG_POST, JOB_TYPE_SELFIE_LIVENESS})
+JOB_TYPE_GOVERNMENT_ID_FACE_MATCH: Final[str] = "government_id_face_match"
+SUPPORTED_JOB_TYPES: Final[frozenset[str]] = frozenset({
+    JOB_TYPE_NORMAL_POST,
+    JOB_TYPE_GIG_POST,
+    JOB_TYPE_SELFIE_LIVENESS,
+    JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
+})
 
 SUPPORTED_AUDIO_LOCALES: Final[tuple[str, ...]] = (
     "en-IN",
@@ -170,17 +176,51 @@ SELFIE_LIVENESS_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
     },
 }
 
+GOVERNMENT_ID_FACE_MATCH_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "required": [
+        "result",
+        "similarity",
+        "selfie_face_count",
+        "aadhaar_face_count",
+        "selfie_face_confidence",
+        "aadhaar_face_confidence",
+        "provider",
+        "quality_filter",
+        "failure_code",
+        "failure_reasons",
+        "provider_response_summary",
+    ],
+    "properties": {
+        "result": {"type": "string", "enum": ["PASS", "FAIL"]},
+        "similarity": {"type": "number", "minimum": 0, "maximum": 100},
+        "selfie_face_count": {"type": "integer", "minimum": 0},
+        "aadhaar_face_count": {"type": "integer", "minimum": 0},
+        "selfie_face_confidence": {"type": "number", "minimum": 0, "maximum": 100},
+        "aadhaar_face_confidence": {"type": "number", "minimum": 0, "maximum": 100},
+        "provider": {"type": "string", "minLength": 1},
+        "quality_filter": {"type": "string", "minLength": 1},
+        "failure_code": {"type": "string"},
+        "failure_reasons": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
+        "provider_response_summary": {"type": "object"},
+    },
+}
+
 ANALYSIS_RESPONSE_SCHEMAS: Final[dict[str, dict[str, Any]]] = {
     JOB_TYPE_NORMAL_POST: NORMAL_POST_RESPONSE_SCHEMA,
     JOB_TYPE_GIG_POST: GIG_POST_RESPONSE_SCHEMA,
     JOB_TYPE_SELFIE_LIVENESS: SELFIE_LIVENESS_RESPONSE_SCHEMA,
+    JOB_TYPE_GOVERNMENT_ID_FACE_MATCH: GOVERNMENT_ID_FACE_MATCH_RESPONSE_SCHEMA,
 }
 
 
 def normalize_job_type(value: str) -> str:
     normalized = str(value or "").strip().lower().replace("-", "_")
     if normalized not in SUPPORTED_JOB_TYPES:
-        raise ValueError("job_type must be normal_post, gig_post, or selfie_liveness")
+        raise ValueError("job_type must be normal_post, gig_post, selfie_liveness, or government_id_face_match")
     return normalized
 
 
@@ -191,6 +231,8 @@ def validate_analysis_result(payload: object, job_type: str) -> dict[str, Any]:
     normalized_job_type = normalize_job_type(job_type)
     if normalized_job_type == JOB_TYPE_SELFIE_LIVENESS:
         return _validate_selfie_liveness_result(payload)
+    if normalized_job_type == JOB_TYPE_GOVERNMENT_ID_FACE_MATCH:
+        return _validate_government_id_face_match_result(payload)
 
     expected_payload_keys = {"audio_language", normalized_job_type}
     _require_exact_keys(payload, expected_payload_keys, "analysis result")
@@ -391,6 +433,69 @@ def _validate_selfie_liveness_result(payload: object) -> dict[str, Any]:
     }
 
 
+def _validate_government_id_face_match_result(payload: object) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("government_id_face_match result must be a JSON object")
+    _require_exact_keys(
+        payload,
+        {
+            "result",
+            "similarity",
+            "selfie_face_count",
+            "aadhaar_face_count",
+            "selfie_face_confidence",
+            "aadhaar_face_confidence",
+            "provider",
+            "quality_filter",
+            "failure_code",
+            "failure_reasons",
+            "provider_response_summary",
+        },
+        "government_id_face_match",
+    )
+
+    result = str(payload["result"] or "").strip().upper()
+    if result not in {"PASS", "FAIL"}:
+        raise ValueError("government_id_face_match.result must be PASS or FAIL")
+    failure_code = str(payload["failure_code"] or "").strip().lower()
+    if result == "FAIL" and not failure_code:
+        raise ValueError("government_id_face_match.failure_code is required when result is FAIL")
+    if result == "PASS" and failure_code:
+        raise ValueError("government_id_face_match.failure_code must be empty when result is PASS")
+
+    return {
+        "result": result,
+        "similarity": _validated_percentage(payload["similarity"], "government_id_face_match.similarity"),
+        "selfie_face_count": _validated_non_negative_int(
+            payload["selfie_face_count"],
+            "government_id_face_match.selfie_face_count",
+        ),
+        "aadhaar_face_count": _validated_non_negative_int(
+            payload["aadhaar_face_count"],
+            "government_id_face_match.aadhaar_face_count",
+        ),
+        "selfie_face_confidence": _validated_percentage(
+            payload["selfie_face_confidence"],
+            "government_id_face_match.selfie_face_confidence",
+        ),
+        "aadhaar_face_confidence": _validated_percentage(
+            payload["aadhaar_face_confidence"],
+            "government_id_face_match.aadhaar_face_confidence",
+        ),
+        "provider": _validated_text(payload["provider"], "government_id_face_match.provider"),
+        "quality_filter": _validated_text(payload["quality_filter"], "government_id_face_match.quality_filter"),
+        "failure_code": failure_code,
+        "failure_reasons": _validated_string_array(
+            payload["failure_reasons"],
+            "government_id_face_match.failure_reasons",
+        ),
+        "provider_response_summary": _validated_json_object(
+            payload["provider_response_summary"],
+            "government_id_face_match.provider_response_summary",
+        ),
+    }
+
+
 def _require_exact_keys(payload: dict[str, Any], expected: set[str], scope: str) -> None:
     keys = set(payload.keys())
     missing = sorted(expected - keys)
@@ -405,6 +510,27 @@ def _validated_text(value: object, field_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field_name} must be a non-empty string")
     return value.strip()
+
+
+def _validated_non_negative_int(value: object, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{field_name} must be a non-negative integer")
+    return value
+
+
+def _validated_percentage(value: object, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field_name} must be a number")
+    out = float(value)
+    if out < 0 or out > 100:
+        raise ValueError(f"{field_name} must be between 0 and 100")
+    return out
+
+
+def _validated_json_object(value: object, field_name: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{field_name} must be a JSON object")
+    return dict(value)
 
 
 def _validated_string_array(value: object, field_name: str) -> list[str]:

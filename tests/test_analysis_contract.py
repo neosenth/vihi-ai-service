@@ -4,6 +4,7 @@ import unittest
 
 from app.analysis_contract import (
     GIG_POST_RESPONSE_SCHEMA,
+    JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
     JOB_TYPE_SELFIE_LIVENESS,
     NORMAL_POST_RESPONSE_SCHEMA,
     SELFIE_LIVENESS_RESPONSE_SCHEMA,
@@ -115,6 +116,51 @@ class AnalysisContractTest(unittest.TestCase):
                     "failure_reasons": ["No usable face was visible."],
                 },
                 JOB_TYPE_SELFIE_LIVENESS,
+            )
+
+    def test_government_id_face_match_schema_and_validation(self) -> None:
+        result = validate_analysis_result(
+            {
+                "result": "PASS",
+                "similarity": 96.4,
+                "selfie_face_count": 1,
+                "aadhaar_face_count": 1,
+                "selfie_face_confidence": 99.1,
+                "aadhaar_face_confidence": 98.2,
+                "provider": "aws_rekognition",
+                "quality_filter": "AUTO",
+                "failure_code": "",
+                "failure_reasons": [],
+                "provider_response_summary": {
+                    "compare_faces_match_count": 1,
+                    "compare_faces_unmatched_count": 0,
+                    "max_similarity": 96.4,
+                },
+            },
+            JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
+        )
+
+        self.assertEqual(result["result"], "PASS")
+        self.assertEqual(result["provider"], "aws_rekognition")
+        self.assertAlmostEqual(result["similarity"], 96.4, places=5)
+
+    def test_government_id_face_match_fail_requires_failure_code(self) -> None:
+        with self.assertRaises(ValueError):
+            validate_analysis_result(
+                {
+                    "result": "FAIL",
+                    "similarity": 0,
+                    "selfie_face_count": 1,
+                    "aadhaar_face_count": 0,
+                    "selfie_face_confidence": 99.1,
+                    "aadhaar_face_confidence": 0,
+                    "provider": "aws_rekognition",
+                    "quality_filter": "AUTO",
+                    "failure_code": "",
+                    "failure_reasons": ["No clear Aadhaar face was detected."],
+                    "provider_response_summary": {},
+                },
+                JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
             )
 
 

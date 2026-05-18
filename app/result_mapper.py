@@ -7,7 +7,13 @@ import json
 import ai.v1.ai_pb2 as ai_pb2
 import gig.v1.gig_pb2 as gig_pb2
 
-from app.analysis_contract import JOB_TYPE_GIG_POST, JOB_TYPE_NORMAL_POST, JOB_TYPE_SELFIE_LIVENESS, validate_analysis_result
+from app.analysis_contract import (
+    JOB_TYPE_GIG_POST,
+    JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
+    JOB_TYPE_NORMAL_POST,
+    JOB_TYPE_SELFIE_LIVENESS,
+    validate_analysis_result,
+)
 
 
 def status_to_proto(status: str) -> int:
@@ -123,6 +129,57 @@ def to_proto_selfie_liveness_job(row: dict) -> ai_pb2.SelfieLivenessAnalysisJob:
     return job
 
 
+def government_id_face_match_status_to_proto(status: str) -> int:
+    mapping = {
+        "queued": ai_pb2.GOVERNMENT_ID_FACE_MATCH_JOB_STATUS_QUEUED,
+        "processing": ai_pb2.GOVERNMENT_ID_FACE_MATCH_JOB_STATUS_PROCESSING,
+        "succeeded": ai_pb2.GOVERNMENT_ID_FACE_MATCH_JOB_STATUS_SUCCEEDED,
+        "failed": ai_pb2.GOVERNMENT_ID_FACE_MATCH_JOB_STATUS_FAILED,
+        "cancelled": ai_pb2.GOVERNMENT_ID_FACE_MATCH_JOB_STATUS_CANCELLED,
+    }
+    return mapping.get(status, ai_pb2.GOVERNMENT_ID_FACE_MATCH_JOB_STATUS_UNSPECIFIED)
+
+
+def to_proto_government_id_face_match_job(row: dict) -> ai_pb2.GovernmentIdFaceMatchJob:
+    status = government_id_face_match_status_to_proto(row["status"])
+    error_message = row["error_message"]
+    parsed_result: dict | None = None
+
+    if row["status"] == "succeeded":
+        try:
+            parsed_result = validate_analysis_result(
+                decode_result_json(row.get("result_json")),
+                JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
+            )
+        except ValueError as exc:
+            status = ai_pb2.GOVERNMENT_ID_FACE_MATCH_JOB_STATUS_FAILED
+            error_message = sanitize_contract_error(str(exc))
+
+    job = ai_pb2.GovernmentIdFaceMatchJob(
+        id=row["id"],
+        attempt_id=row.get("attempt_id", ""),
+        user_id=row["user_id"],
+        status=status,
+        selfie_artifact_id=row.get("face_match_selfie_artifact_id", ""),
+        aadhaar_portrait_artifact_id=row.get("face_match_aadhaar_portrait_artifact_id", ""),
+        selfie_s3_bucket=row.get("face_match_selfie_s3_bucket", ""),
+        selfie_s3_key=row.get("face_match_selfie_s3_key", ""),
+        aadhaar_portrait_s3_bucket=row.get("face_match_aadhaar_portrait_s3_bucket", ""),
+        aadhaar_portrait_s3_key=row.get("face_match_aadhaar_portrait_s3_key", ""),
+        provider=row.get("face_match_provider", ""),
+        min_similarity=float(row.get("face_match_min_similarity") or 0.0),
+        client_request_id=row["client_request_id"],
+        error_message=error_message,
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        started_at=row["started_at"],
+        completed_at=row["completed_at"],
+    )
+    if parsed_result is not None:
+        job.result.CopyFrom(government_id_face_match_result_to_proto(parsed_result))
+    return job
+
+
 def decode_result_json(result: object) -> dict:
     if isinstance(result, dict):
         return result
@@ -160,6 +217,24 @@ def selfie_liveness_result_to_proto(result: dict) -> ai_pb2.SelfieLivenessAnalys
         quality_score=float(result["quality_score"]),
         spoof_suspicion_score=float(result["spoof_suspicion_score"]),
         spoof_signals=result["spoof_signals"],
+        failure_code=result["failure_code"],
+        failure_reasons=result["failure_reasons"],
+    )
+
+
+def government_id_face_match_result_to_proto(result: dict) -> ai_pb2.GovernmentIdFaceMatchResult:
+    decision = ai_pb2.GOVERNMENT_ID_FACE_MATCH_DECISION_PASS
+    if result["result"] != "PASS":
+        decision = ai_pb2.GOVERNMENT_ID_FACE_MATCH_DECISION_FAIL
+    return ai_pb2.GovernmentIdFaceMatchResult(
+        decision=decision,
+        similarity=float(result["similarity"]),
+        selfie_face_count=int(result["selfie_face_count"]),
+        aadhaar_face_count=int(result["aadhaar_face_count"]),
+        selfie_face_confidence=float(result["selfie_face_confidence"]),
+        aadhaar_face_confidence=float(result["aadhaar_face_confidence"]),
+        provider=result["provider"],
+        quality_filter=result["quality_filter"],
         failure_code=result["failure_code"],
         failure_reasons=result["failure_reasons"],
     )

@@ -210,6 +210,77 @@ class JobRepository:
                 assert inserted is not None
                 return inserted, False
 
+    async def submit_government_id_face_match_job_atomic(
+        self,
+        *,
+        attempt_id: str,
+        user_id: str,
+        selfie_artifact_id: str,
+        aadhaar_portrait_artifact_id: str,
+        selfie_s3_bucket: str,
+        selfie_s3_key: str,
+        aadhaar_portrait_s3_bucket: str,
+        aadhaar_portrait_s3_key: str,
+        provider: str,
+        min_similarity: float,
+        metadata: dict[str, Any],
+        client_request_id: str,
+        force_rerun: bool,
+    ) -> tuple[asyncpg.Record, bool]:
+        assert self._pool is not None
+        async with self._pool.acquire() as conn:
+            async with conn.transaction():
+                existing = await self._find_existing_government_id_face_match(
+                    conn,
+                    attempt_id=attempt_id,
+                    user_id=user_id,
+                    client_request_id=client_request_id,
+                )
+                if existing and not force_rerun:
+                    return existing, True
+
+                job_id = str(uuid4())
+                inserted = await conn.fetchrow(
+                    """
+                    INSERT INTO ai_analysis_jobs(
+                        id, user_id, job_type, status, s3_bucket, s3_key,
+                        client_request_id, deduplicated, force_rerun,
+                        attempt_id,
+                        face_match_selfie_artifact_id,
+                        face_match_aadhaar_portrait_artifact_id,
+                        face_match_selfie_s3_bucket,
+                        face_match_selfie_s3_key,
+                        face_match_aadhaar_portrait_s3_bucket,
+                        face_match_aadhaar_portrait_s3_key,
+                        face_match_provider,
+                        face_match_min_similarity,
+                        face_match_metadata_json
+                    ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb)
+                    RETURNING *
+                    """,
+                    job_id,
+                    user_id,
+                    "government_id_face_match",
+                    "queued",
+                    selfie_s3_bucket,
+                    selfie_s3_key,
+                    client_request_id,
+                    False,
+                    force_rerun,
+                    attempt_id,
+                    selfie_artifact_id,
+                    aadhaar_portrait_artifact_id,
+                    selfie_s3_bucket,
+                    selfie_s3_key,
+                    aadhaar_portrait_s3_bucket,
+                    aadhaar_portrait_s3_key,
+                    provider,
+                    min_similarity,
+                    metadata,
+                )
+                assert inserted is not None
+                return inserted, False
+
     async def _find_existing_for_submit(
         self,
         conn: asyncpg.Connection,
@@ -285,6 +356,44 @@ class JobRepository:
             attempt_id,
         )
 
+    async def _find_existing_government_id_face_match(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        attempt_id: str,
+        user_id: str,
+        client_request_id: str,
+    ) -> asyncpg.Record | None:
+        if client_request_id:
+            existing = await conn.fetchrow(
+                """
+                SELECT * FROM ai_analysis_jobs
+                WHERE user_id = $1
+                  AND job_type = 'government_id_face_match'
+                  AND client_request_id = $2
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                user_id,
+                client_request_id,
+            )
+            if existing:
+                return existing
+        if not attempt_id:
+            return None
+        return await conn.fetchrow(
+            """
+            SELECT * FROM ai_analysis_jobs
+            WHERE user_id = $1
+              AND job_type = 'government_id_face_match'
+              AND attempt_id = $2
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            user_id,
+            attempt_id,
+        )
+
     async def mark_processing(self, job_id: str) -> str | None:
         """Mark a queued job as processing.
 
@@ -317,6 +426,42 @@ class JobRepository:
                 UPDATE ai_analysis_jobs
                 SET status = 'succeeded',
                     result_json = $2::jsonb,
+                    face_match_similarity = CASE
+                        WHEN $2::jsonb ? 'similarity' THEN ($2::jsonb->>'similarity')::DOUBLE PRECISION
+                        ELSE face_match_similarity
+                    END,
+                    face_match_selfie_face_count = CASE
+                        WHEN $2::jsonb ? 'selfie_face_count' THEN ($2::jsonb->>'selfie_face_count')::INTEGER
+                        ELSE face_match_selfie_face_count
+                    END,
+                    face_match_aadhaar_face_count = CASE
+                        WHEN $2::jsonb ? 'aadhaar_face_count' THEN ($2::jsonb->>'aadhaar_face_count')::INTEGER
+                        ELSE face_match_aadhaar_face_count
+                    END,
+                    face_match_selfie_face_confidence = CASE
+                        WHEN $2::jsonb ? 'selfie_face_confidence' THEN ($2::jsonb->>'selfie_face_confidence')::DOUBLE PRECISION
+                        ELSE face_match_selfie_face_confidence
+                    END,
+                    face_match_aadhaar_face_confidence = CASE
+                        WHEN $2::jsonb ? 'aadhaar_face_confidence' THEN ($2::jsonb->>'aadhaar_face_confidence')::DOUBLE PRECISION
+                        ELSE face_match_aadhaar_face_confidence
+                    END,
+                    face_match_quality_filter = CASE
+                        WHEN $2::jsonb ? 'quality_filter' THEN $2::jsonb->>'quality_filter'
+                        ELSE face_match_quality_filter
+                    END,
+                    face_match_failure_code = CASE
+                        WHEN $2::jsonb ? 'failure_code' THEN $2::jsonb->>'failure_code'
+                        ELSE face_match_failure_code
+                    END,
+                    face_match_failure_reasons = CASE
+                        WHEN $2::jsonb ? 'failure_reasons' THEN $2::jsonb->'failure_reasons'
+                        ELSE face_match_failure_reasons
+                    END,
+                    face_match_provider_response_summary = CASE
+                        WHEN $2::jsonb ? 'provider_response_summary' THEN $2::jsonb->'provider_response_summary'
+                        ELSE face_match_provider_response_summary
+                    END,
                     error_message = NULL,
                     completed_at = NOW(),
                     updated_at = NOW()
