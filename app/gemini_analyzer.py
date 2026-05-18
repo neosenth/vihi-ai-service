@@ -313,6 +313,9 @@ def _build_selfie_liveness_prompt(latitude: float | None, longitude: float | Non
     liveness_mode = str(context.get("liveness_mode") or "")
     capture_profile_version = str(context.get("capture_profile_version") or "")
     ml_kit_telemetry = context.get("ml_kit_telemetry") or {}
+    capture_mode = str(ml_kit_telemetry.get("capture_mode") or "")
+    capture_quality_profile = str(ml_kit_telemetry.get("capture_quality_profile") or "")
+    fallback_reason = str(ml_kit_telemetry.get("fallback_reason") or "")
     telemetry_text = json.dumps(ml_kit_telemetry, ensure_ascii=True)[:12000]
     return f"""
 You are an internal fraud-prevention video reviewer for VIHI selfie verification.
@@ -323,7 +326,10 @@ This is NOT biometric identity verification. Do not identify the person. Do not 
 CAPTURE PROFILE:
 - liveness_mode: {liveness_mode}
 - capture_profile_version: {capture_profile_version}
-- expected capture: passive ML Kit guided selfie video, no guided head-turn sequence.
+- capture_mode: {capture_mode}
+- capture_quality_profile: {capture_quality_profile}
+- fallback_reason: {fallback_reason}
+- expected capture: native adaptive passive selfie video, no guided head-turn sequence.
 
 LOCATION CONTEXT:
 {_location_context(latitude, longitude)}
@@ -334,8 +340,9 @@ CLIENT ML KIT TELEMETRY:
 
 PASS ONLY IF ALL HARD GATES PASS:
 - exactly one visible human face is present for most of the capture
-- the ML Kit telemetry shows acceptable framing, stable face tracking, and passive liveness evidence such as a natural blink or small continuous head/face motion
-- the video content agrees with ML Kit telemetry timing, face count, framing, blink/motion, and quality summary
+- in parallel_mlkit mode, recording telemetry agrees with the video for timing, face count, framing, blink/motion, and quality summary
+- in precheck_only_backend_validation mode, precheck telemetry only proves the initial framing; validate the full uploaded video yourself
+- the video shows acceptable framing, stable face tracking, and passive liveness evidence such as a natural blink or small continuous head/face motion
 - head/face movement appears continuous and natural, not a static photo or obvious replay
 - video is not too dark, too blurry, too short, abruptly cut, or heavily occluded
 - there are no obvious spoof signals such as a printed photo, another phone/screen, static image, reflection-based replay, edited media, or multiple faces

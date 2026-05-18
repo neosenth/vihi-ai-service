@@ -97,7 +97,7 @@ class InternalAIHandler(InternalAIService):
             raise ConnectError(Code.PERMISSION_DENIED, "invalid liveness video object key")
         if request.liveness_mode != "passive_mlkit":
             raise ConnectError(Code.INVALID_ARGUMENT, "unsupported liveness_mode")
-        if request.capture_profile_version != "selfie-passive-mlkit-v2":
+        if request.capture_profile_version != "selfie-native-adaptive-v1":
             raise ConnectError(Code.INVALID_ARGUMENT, "unsupported capture_profile_version")
         if request.client_capture_completed_at and request.client_capture_started_at:
             if request.client_capture_completed_at <= request.client_capture_started_at:
