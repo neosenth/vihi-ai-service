@@ -68,6 +68,7 @@ class NatsConfig:
     auth_token: str = ""
     subject_ai_events: str = "vihi.ai.analysis.events.v1"
     subject_ai_dlq: str = "vihi.ai.analysis.dlq.v1"
+    subject_user_events: str = "vihi.user.events.v1"
     durable: str = "vihi-ai-worker"
 
 
@@ -155,6 +156,7 @@ def load_config(*, require_worker_dependencies: bool = False) -> Config:
             auth_token=_env("NATS_AUTH_TOKEN", ""),
             subject_ai_events=_env("NATS_SUBJECT_AI_EVENTS", "vihi.ai.analysis.events.v1"),
             subject_ai_dlq=_env("NATS_SUBJECT_AI_DLQ", "vihi.ai.analysis.dlq.v1"),
+            subject_user_events=_env("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),
             durable=_env("NATS_DURABLE", "vihi-ai-worker"),
         ),
         service=ServiceConfig(
@@ -202,6 +204,8 @@ def _validate(cfg: Config, *, require_worker_dependencies: bool) -> None:
         raise ValueError("NATS_SUBJECT_AI_EVENTS is required")
     if not cfg.nats.subject_ai_dlq:
         raise ValueError("NATS_SUBJECT_AI_DLQ is required")
+    if not cfg.nats.subject_user_events:
+        raise ValueError("NATS_SUBJECT_USER_EVENTS is required")
     if not cfg.nats.durable:
         raise ValueError("NATS_DURABLE is required")
     if len(cfg.server.internal_api_token.strip()) < 24:

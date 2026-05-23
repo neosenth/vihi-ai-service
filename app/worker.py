@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import boto3
 from botocore.config import Config as BotoConfig
+from botocore.exceptions import ClientError
 from nats.aio.client import Client as NATS
 from nats.aio.msg import Msg
 from nats.errors import TimeoutError as NATSTimeoutError
@@ -66,6 +67,8 @@ async def run() -> None:
     await nc.connect(servers=nats_servers, token=cfg.nats.auth_token)
     js = nc.jetstream()
     subscription = await js.pull_subscribe(cfg.nats.subject_ai_events, durable=cfg.nats.durable)
+    deletion_task = asyncio.create_task(_run_account_deletion_worker(repo=repo, js=js, cfg=cfg, s3=s3))
+    deletion_task.add_done_callback(_log_background_task_failure)
     logger.info("vihi-ai-worker runtime started from vihi-ai-service image")
 
     semaphore = asyncio.Semaphore(cfg.worker.concurrency)
@@ -108,12 +111,25 @@ async def run() -> None:
                 in_flight.add(task)
                 task.add_done_callback(_on_task_done)
     finally:
+        deletion_task.cancel()
+        await asyncio.gather(deletion_task, return_exceptions=True)
         if in_flight:
             await asyncio.gather(*in_flight, return_exceptions=True)
         if nc.is_connected:
             await nc.drain()
             await nc.close()
         await repo.close()
+
+
+def _log_background_task_failure(task: asyncio.Task[None]) -> None:
+    if task.cancelled():
+        return
+    try:
+        err = task.exception()
+    except asyncio.CancelledError:
+        return
+    if err:
+        logger.error("Background worker failed", exc_info=(type(err), err, err.__traceback__))
 
 
 def _event(event_type: str, source: str, data: dict) -> dict:
@@ -125,6 +141,87 @@ def _event(event_type: str, source: str, data: dict) -> dict:
         "time": datetime.now(timezone.utc).isoformat(),
         "data": data,
     }
+
+
+async def _run_account_deletion_worker(
+    *,
+    repo: JobRepository,
+    js: JetStreamContext,
+    cfg,
+    s3,
+) -> None:
+    subscription = await js.pull_subscribe(
+        cfg.nats.subject_user_events,
+        durable=f"{cfg.nats.durable}-account-deletion",
+    )
+    logger.info("AI account deletion cleanup worker started")
+    while True:
+        try:
+            messages = await subscription.fetch(batch=1, timeout=1.0)
+        except NATSTimeoutError:
+            continue
+        for msg in messages:
+            try:
+                await _handle_account_deletion_message(msg=msg, repo=repo, js=js, cfg=cfg, s3=s3)
+            except Exception as exc:  # noqa: BLE001 - worker must nack and retry unknown cleanup failures
+                logger.exception("AI account deletion cleanup failed: %s", exc)
+                await msg.nak()
+                continue
+            await msg.ack()
+
+
+async def _handle_account_deletion_message(
+    *,
+    msg: Msg,
+    repo: JobRepository,
+    js: JetStreamContext,
+    cfg,
+    s3,
+) -> None:
+    event = json.loads(msg.data.decode("utf-8"))
+    if not _is_cloud_event(event) or event.get("type") != "vihi.user.account_deletion.purge_requested":
+        return
+    data = event["data"]
+    user_id = str(data.get("user_id", "")).strip()
+    deletion_job_id = str(data.get("deletion_job_id", "")).strip()
+    if not user_id or not deletion_job_id:
+        raise ValueError("account deletion event missing user_id or deletion_job_id")
+
+    objects = await repo.list_user_storage_objects(user_id)
+    for obj in objects:
+        _delete_s3_object_if_present(s3, obj["bucket"], obj["key"])
+    await repo.purge_user_data(user_id)
+    await _publish_account_deletion_completed(js=js, cfg=cfg, user_id=user_id, deletion_job_id=deletion_job_id)
+
+
+def _delete_s3_object_if_present(s3, bucket: str, key: str) -> None:
+    bucket = (bucket or "").strip()
+    key = (key or "").strip()
+    if not bucket or not key:
+        return
+    try:
+        s3.delete_object(Bucket=bucket, Key=key)
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "")
+        if code in {"404", "NoSuchKey", "NotFound"}:
+            return
+        raise
+
+
+async def _publish_account_deletion_completed(*, js: JetStreamContext, cfg, user_id: str, deletion_job_id: str) -> None:
+    event = _event(
+        "vihi.user.account_deletion.cleanup_completed",
+        "/services/ai-service",
+        {
+            "event_id": str(uuid4()),
+            "aggregate_key": f"account_deletion:{deletion_job_id}",
+            "user_id": user_id,
+            "deletion_job_id": deletion_job_id,
+            "service_name": "ai",
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    await js.publish(cfg.nats.subject_user_events, json.dumps(event).encode("utf-8"))
 
 
 def _sanitize_error_message(exc: Exception, max_len: int = 500) -> str:

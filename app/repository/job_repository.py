@@ -92,6 +92,79 @@ class JobRepository:
             row = await conn.fetchrow(query, *args)
             return int(row["n"] if row else 0)
 
+    async def list_user_storage_objects(self, user_id: str) -> list[dict[str, str]]:
+        assert self._pool is not None
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT DISTINCT bucket, key
+                FROM (
+                    SELECT s3_bucket AS bucket, s3_key AS key
+                    FROM ai_analysis_jobs
+                    WHERE user_id = $1
+                    UNION ALL
+                    SELECT face_match_selfie_s3_bucket AS bucket, face_match_selfie_s3_key AS key
+                    FROM ai_analysis_jobs
+                    WHERE user_id = $1
+                    UNION ALL
+                    SELECT face_match_aadhaar_portrait_s3_bucket AS bucket, face_match_aadhaar_portrait_s3_key AS key
+                    FROM ai_analysis_jobs
+                    WHERE user_id = $1
+                ) AS objects
+                WHERE COALESCE(bucket, '') <> ''
+                  AND COALESCE(key, '') <> ''
+                """,
+                user_id,
+            )
+        return [{"bucket": row["bucket"], "key": row["key"]} for row in rows]
+
+    async def purge_user_data(self, user_id: str) -> None:
+        assert self._pool is not None
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE ai_analysis_jobs
+                SET status = 'cancelled',
+                    s3_bucket = '',
+                    s3_key = '',
+                    upload_session_id = NULL,
+                    client_request_id = NULL,
+                    attempt_id = NULL,
+                    video_sha256 = NULL,
+                    liveness_mode = NULL,
+                    capture_profile_version = NULL,
+                    ml_kit_telemetry_json = NULL,
+                    client_capture_started_at = NULL,
+                    client_capture_completed_at = NULL,
+                    location_latitude = NULL,
+                    location_longitude = NULL,
+                    face_match_selfie_artifact_id = NULL,
+                    face_match_aadhaar_portrait_artifact_id = NULL,
+                    face_match_selfie_s3_bucket = NULL,
+                    face_match_selfie_s3_key = NULL,
+                    face_match_aadhaar_portrait_s3_bucket = NULL,
+                    face_match_aadhaar_portrait_s3_key = NULL,
+                    face_match_provider = NULL,
+                    face_match_min_similarity = NULL,
+                    face_match_metadata_json = NULL,
+                    face_match_similarity = NULL,
+                    face_match_selfie_face_count = NULL,
+                    face_match_aadhaar_face_count = NULL,
+                    face_match_selfie_face_confidence = NULL,
+                    face_match_aadhaar_face_confidence = NULL,
+                    face_match_quality_filter = NULL,
+                    face_match_failure_code = NULL,
+                    face_match_failure_reasons = NULL,
+                    face_match_provider_response_summary = NULL,
+                    error_message = 'account deleted',
+                    result_json = NULL,
+                    updated_at = NOW(),
+                    completed_at = COALESCE(completed_at, NOW())
+                WHERE user_id = $1
+                """,
+                user_id,
+            )
+
     async def submit_job_atomic(
         self,
         *,
