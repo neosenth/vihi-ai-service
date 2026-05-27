@@ -217,6 +217,70 @@ class JobRepository:
                 assert inserted is not None
                 return inserted, False
 
+    async def create_direct_post_job_atomic(
+        self,
+        *,
+        user_id: str,
+        job_type: str,
+        client_request_id: str,
+        force_rerun: bool,
+        location_latitude: float | None,
+        location_longitude: float | None,
+        media_sha256: str,
+        media_size_bytes: int,
+        content_type: str,
+    ) -> tuple[asyncpg.Record, bool]:
+        assert self._pool is not None
+        async with self._pool.acquire() as conn:
+            async with conn.transaction():
+                if client_request_id and not force_rerun:
+                    existing = await conn.fetchrow(
+                        """
+                        SELECT * FROM ai_analysis_jobs
+                        WHERE user_id = $1
+                          AND job_type = $2
+                          AND client_request_id = $3
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                        """,
+                        user_id,
+                        job_type,
+                        client_request_id,
+                    )
+                    if existing:
+                        return existing, True
+
+                job_id = str(uuid4())
+                inserted = await conn.fetchrow(
+                    """
+                    INSERT INTO ai_analysis_jobs(
+                        id, user_id, job_type, status, s3_bucket, s3_key,
+                        upload_session_id, client_request_id, deduplicated,
+                        force_rerun, location_latitude, location_longitude,
+                        archive_status, archive_error_message, media_sha256,
+                        media_size_bytes, content_type, started_at
+                    ) VALUES($1,$2,$3,$4,NULL,NULL,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW())
+                    RETURNING *
+                    """,
+                    job_id,
+                    user_id,
+                    job_type,
+                    "processing",
+                    "",
+                    client_request_id,
+                    False,
+                    force_rerun,
+                    location_latitude,
+                    location_longitude,
+                    "pending",
+                    "",
+                    media_sha256,
+                    media_size_bytes,
+                    content_type,
+                )
+                assert inserted is not None
+                return inserted, False
+
     async def submit_selfie_liveness_job_atomic(
         self,
         *,
@@ -542,6 +606,39 @@ class JobRepository:
                 """,
                 job_id,
                 result_json,
+            )
+
+    async def mark_archive_stored(self, job_id: str, *, s3_bucket: str, s3_key: str) -> None:
+        assert self._pool is not None
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE ai_analysis_jobs
+                SET archive_status = 'stored',
+                    archive_error_message = '',
+                    s3_bucket = $2,
+                    s3_key = $3,
+                    updated_at = NOW()
+                WHERE id = $1
+                """,
+                job_id,
+                s3_bucket,
+                s3_key,
+            )
+
+    async def mark_archive_failed(self, job_id: str, error_message: str) -> None:
+        assert self._pool is not None
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE ai_analysis_jobs
+                SET archive_status = 'failed',
+                    archive_error_message = $2,
+                    updated_at = NOW()
+                WHERE id = $1
+                """,
+                job_id,
+                error_message,
             )
 
     async def mark_failed(self, job_id: str, error_message: str) -> None:

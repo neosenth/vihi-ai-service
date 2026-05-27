@@ -27,6 +27,11 @@ def _row(*, status: str = "succeeded", job_type: str = "gig_post", result_json: 
         "client_request_id": "client-1",
         "deduplicated": False,
         "error_message": "",
+        "archive_status": "stored",
+        "archive_error_message": "",
+        "media_sha256": "a" * 64,
+        "media_size_bytes": 123,
+        "content_type": "video/mp4",
         "created_at": 1,
         "updated_at": 2,
         "started_at": 3,
@@ -70,6 +75,10 @@ class ResultMapperTest(unittest.TestCase):
         self.assertEqual(list(job.result.gig_post.hashtags), ["macbook", "repair"])
         self.assertEqual(job.result.gig_post.gig_type, gig_pb2.GIG_TYPE_ONSITE)
         self.assertEqual(job.result.gig_post.urgency, gig_pb2.GIG_URGENCY_HIGH_PRIORITY)
+        self.assertEqual(job.archive_status, ai_pb2.POST_MEDIA_ANALYSIS_ARCHIVE_STATUS_STORED)
+        self.assertEqual(job.media_sha256, "a" * 64)
+        self.assertEqual(job.media_size_bytes, 123)
+        self.assertEqual(job.content_type, "video/mp4")
 
     def test_to_proto_job_maps_normal_post_result(self) -> None:
         row = _row(

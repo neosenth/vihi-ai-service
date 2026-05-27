@@ -19,7 +19,13 @@ from nats.aio.msg import Msg
 from nats.errors import TimeoutError as NATSTimeoutError
 from nats.js.client import JetStreamContext
 
-from app.analysis_contract import JOB_TYPE_GOVERNMENT_ID_FACE_MATCH, JOB_TYPE_SELFIE_LIVENESS, normalize_job_type
+from app.analysis_contract import (
+    JOB_TYPE_GIG_POST,
+    JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
+    JOB_TYPE_NORMAL_POST,
+    JOB_TYPE_SELFIE_LIVENESS,
+    normalize_job_type,
+)
 from app.config import load_config
 from app.gemini_analyzer import GeminiAnalyzer
 from app.rekognition_face_matcher import FaceMatchInput, RekognitionFaceMatcher
@@ -278,17 +284,26 @@ async def _process_message(
             return
 
         event_type = event.get("type")
+        data = event.get("data", {})
+        if event_type == "ai.analysis.archive_repair_requested":
+            await _handle_archive_repair_requested(repo=repo, cfg=cfg, s3=s3, data=data)
+            should_ack = True
+            return
+
         if event_type != "ai.analysis.submitted":
             logger.debug("Skipping non-submitted event type=%s", event_type)
             should_ack = True
             return
 
-        data = event.get("data", {})
         job_id = data.get("id")
         job_type = normalize_job_type(data.get("job_type", ""))
         s3_key = data.get("s3_key", "")
         if not job_id:
             raise ValueError("missing job id in event data")
+        if job_type in {JOB_TYPE_NORMAL_POST, JOB_TYPE_GIG_POST}:
+            logger.info("Skipping post media submitted event %s; direct inline analysis handles this path", job_id)
+            should_ack = True
+            return
         _validate_s3_key(s3_key, job_type)
 
         status = await repo.mark_processing(job_id)
@@ -351,6 +366,29 @@ async def _process_message(
         await asyncio.gather(progress_task, return_exceptions=True)
         if should_ack:
             await msg.ack()
+
+
+async def _handle_archive_repair_requested(*, repo: JobRepository, cfg, s3, data: dict) -> None:
+    job_id = str(data.get("id") or "").strip()
+    job_type = normalize_job_type(data.get("job_type", ""))
+    bucket = str(data.get("s3_bucket") or "").strip()
+    key = str(data.get("s3_key") or "").strip()
+    if not job_id:
+        raise ValueError("missing job id in archive repair event data")
+    if job_type not in {JOB_TYPE_NORMAL_POST, JOB_TYPE_GIG_POST}:
+        raise ValueError("archive repair is only supported for post media jobs")
+    if bucket != cfg.s3.media_bucket:
+        raise ValueError("invalid archive repair bucket")
+    _validate_s3_key(key, job_type)
+    try:
+        await asyncio.to_thread(s3.head_object, Bucket=bucket, Key=key)
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "")
+        if code in {"404", "NoSuchKey", "NotFound"}:
+            await repo.mark_archive_failed(job_id, "archive object missing")
+            return
+        raise
+    await repo.mark_archive_stored(job_id, s3_bucket=bucket, s3_key=key)
 
 
 async def _ack_progress_loop(msg: Msg, interval_seconds: int) -> None:

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import re
 
 from connectrpc.code import Code
 from connectrpc.errors import ConnectError
@@ -14,9 +16,12 @@ import common.v1.pagination_pb2 as pagination_pb2
 
 from app.analysis_contract import JOB_TYPE_GIG_POST, JOB_TYPE_NORMAL_POST
 from app.config import Config
+from app.gemini_analyzer import GeminiAnalyzer
 from app.result_mapper import to_proto_job
 from app.services.job_service import JobService
 from app.services.storage_service import StorageService
+
+_FILENAME_UNSAFE = re.compile(r"\.\.|[\x00-\x1f\\/]")
 
 
 def _header_get(ctx: RequestContext, key: str) -> str:
@@ -36,92 +41,133 @@ def _require_user_id(ctx: RequestContext) -> str:
 
 
 class AIHandler(AIService):
-    def __init__(self, cfg: Config, storage: StorageService, jobs: JobService):
+    def __init__(
+        self,
+        cfg: Config,
+        storage: StorageService,
+        jobs: JobService,
+        analyzer: GeminiAnalyzer | None = None,
+    ):
         self._cfg = cfg
         self._storage = storage
         self._jobs = jobs
+        self._analyzer = analyzer or GeminiAnalyzer(cfg)
 
-    async def initiate_post_media_analysis_upload(
+    async def analyze_post_media_preview(
         self,
-        request: ai_pb2.InitiatePostMediaAnalysisUploadRequest,
+        request: ai_pb2.AnalyzePostMediaPreviewRequest,
         ctx: RequestContext,
-    ) -> ai_pb2.InitiatePostMediaAnalysisUploadResponse:
+    ) -> ai_pb2.AnalyzePostMediaPreviewResponse:
         user_id = _require_user_id(ctx)
         job_type = _proto_job_type_to_db(request.job_type)
         if not job_type:
             raise ConnectError(Code.INVALID_ARGUMENT, "job_type is required")
-        if request.content_type not in self._cfg.service.supported_content_types:
+        filename = request.filename.strip()
+        if not filename or _FILENAME_UNSAFE.search(filename):
+            raise ConnectError(Code.INVALID_ARGUMENT, "invalid filename")
+        content_type = request.content_type.strip().lower()
+        if content_type not in self._cfg.service.supported_content_types:
             raise ConnectError(Code.INVALID_ARGUMENT, "unsupported content type")
-        if request.file_size <= 0 or request.file_size > self._cfg.service.max_video_size:
-            raise ConnectError(Code.INVALID_ARGUMENT, "invalid file size")
+        media = bytes(request.media)
+        if not media:
+            raise ConnectError(Code.INVALID_ARGUMENT, "media is required")
+        if len(media) > self._cfg.service.inline_preview_max_bytes:
+            raise ConnectError(Code.INVALID_ARGUMENT, "media exceeds inline preview limit")
 
-        payload = await asyncio.to_thread(
-            self._storage.initiate_upload,
-            user_id,
-            job_type,
-            request.filename,
-            request.content_type,
-            request.file_size,
-        )
-
-        resp = ai_pb2.InitiatePostMediaAnalysisUploadResponse(
-            upload_session_id=payload["upload_session_id"],
-            upload_url=payload["upload_url"],
-            upload_id=payload["upload_id"],
-            headers=payload["headers"],
-            expires_at=payload["expires_at"],
-            is_multipart=payload["is_multipart"],
-            s3_bucket=payload["s3_bucket"],
-            s3_key=payload["s3_key"],
-        )
-        for part in payload["parts"]:
-            resp.parts.append(
-                ai_pb2.UploadPart(
-                    part_number=part["part_number"],
-                    upload_url=part["upload_url"],
-                    start_byte=part["start_byte"],
-                    end_byte=part["end_byte"],
-                )
-            )
-        return resp
-
-    async def submit_post_media_analysis(
-        self,
-        request: ai_pb2.SubmitPostMediaAnalysisRequest,
-        ctx: RequestContext,
-    ) -> ai_pb2.SubmitPostMediaAnalysisResponse:
-        user_id = _require_user_id(ctx)
-        job_type = _proto_job_type_to_db(request.job_type)
-        if not job_type:
-            raise ConnectError(Code.INVALID_ARGUMENT, "job_type is required")
-        if request.s3_bucket != self._cfg.s3.media_bucket:
-            raise ConnectError(Code.PERMISSION_DENIED, "invalid object bucket")
-        if not _owns_analysis_key(request.s3_key, user_id, job_type):
-            raise ConnectError(Code.PERMISSION_DENIED, "invalid object ownership")
-
-        if request.upload_id and request.parts:
-            parts_list = [{"part_number": p.part_number, "etag": p.etag} for p in request.parts]
-            await asyncio.to_thread(
-                self._storage.complete_multipart,
-                request.s3_bucket,
-                request.s3_key,
-                request.upload_id,
-                parts_list,
-            )
-        await asyncio.to_thread(self._storage.head_object, request.s3_bucket, request.s3_key)
-
-        row, deduped = await self._jobs.submit_job(
+        media_sha256 = hashlib.sha256(media).hexdigest()
+        row, deduped = await self._jobs.create_direct_post_job(
             user_id=user_id,
             job_type=job_type,
-            s3_bucket=request.s3_bucket,
-            s3_key=request.s3_key,
-            upload_session_id=request.upload_session_id,
             client_request_id=request.client_request_id,
             force_rerun=request.force_rerun,
             location_latitude=request.location_latitude,
             location_longitude=request.location_longitude,
+            media_sha256=media_sha256,
+            media_size_bytes=len(media),
+            content_type=content_type,
         )
-        return ai_pb2.SubmitPostMediaAnalysisResponse(job=to_proto_job(row), deduplicated=deduped)
+        if _is_completed_direct_preview(row):
+            return ai_pb2.AnalyzePostMediaPreviewResponse(job=to_proto_job(row), deduplicated=deduped)
+
+        archive_location = self._storage.post_analysis_archive_location(
+            user_id=user_id,
+            job_id=row["id"],
+            job_type=job_type,
+            filename=filename,
+        )
+        archive_task = asyncio.create_task(
+            asyncio.wait_for(
+                asyncio.to_thread(
+                    self._storage.put_post_analysis_archive,
+                    user_id=user_id,
+                    job_id=row["id"],
+                    job_type=job_type,
+                    filename=filename,
+                    content_type=content_type,
+                    media=media,
+                ),
+                timeout=self._cfg.service.archive_upload_timeout_seconds,
+            )
+        )
+        analysis_task = None
+        if not row.get("result_json"):
+            analysis_task = asyncio.create_task(
+                self._analyzer.analyze_inline_bytes(
+                    media,
+                    filename,
+                    content_type,
+                    job_type=job_type,
+                    latitude=row.get("location_latitude"),
+                    longitude=row.get("location_longitude"),
+                )
+            )
+
+        analysis_result = row.get("result_json")
+        analysis_error: Exception | None = None
+        archive_result: dict | None = None
+        archive_error: Exception | None = None
+
+        if analysis_task is not None:
+            try:
+                analysis_result = await analysis_task
+            except Exception as exc:  # noqa: BLE001
+                analysis_error = exc
+
+        try:
+            archive_result = await archive_task
+        except Exception as exc:  # noqa: BLE001
+            archive_error = exc
+
+        if archive_result:
+            row = await self._jobs.mark_archive_stored(
+                row["id"],
+                s3_bucket=archive_result["s3_bucket"],
+                s3_key=archive_result["s3_key"],
+            ) or row
+        elif archive_error:
+            error_message = _sanitize_error_message(archive_error)
+            row = await self._jobs.mark_archive_failed(row["id"], error_message) or row
+            repair_row = {
+                **row,
+                "s3_bucket": archive_location["s3_bucket"],
+                "s3_key": archive_location["s3_key"],
+            }
+            await self._jobs.publish_archive_repair_requested(repair_row)
+
+        if analysis_error:
+            row = await self._jobs.mark_failed(row["id"], _sanitize_error_message(analysis_error)) or row
+            raise ConnectError(Code.UNAVAILABLE, f"AI analysis failed: {row['error_message']}")
+
+        row = await self._jobs.mark_succeeded(row["id"], analysis_result) or row
+
+        if archive_error:
+            raise ConnectError(Code.UNAVAILABLE, f"AI preview archive failed: {row['archive_error_message']}")
+
+        row = await self._jobs.get_job(row["id"]) or row
+        return ai_pb2.AnalyzePostMediaPreviewResponse(
+            job=to_proto_job(row),
+            deduplicated=deduped,
+        )
 
     async def get_post_media_analysis_job(
         self,
@@ -186,11 +232,17 @@ def _status_to_db(status: int) -> str | None:
     return mapping.get(status)
 
 
-def _owns_analysis_key(s3_key: str, user_id: str, job_type: str) -> bool:
-    if not s3_key or ".." in s3_key:
-        return False
-    expected_prefix = f"ai/post-media/{job_type.replace('_', '-')}/{user_id}/"
-    if not s3_key.startswith(expected_prefix):
-        return False
-    parts = s3_key.split("/")
-    return len(parts) >= 7 and parts[0] == "ai" and parts[1] == "post-media" and parts[5] == "source"
+def _is_completed_direct_preview(row: dict) -> bool:
+    return bool(
+        row.get("status") == "succeeded"
+        and row.get("archive_status") == "stored"
+        and row.get("result_json")
+    )
+
+
+def _sanitize_error_message(exc: Exception, max_len: int = 500) -> str:
+    msg = str(exc).strip() or exc.__class__.__name__
+    for sep in ("\n", "\r", "  File ", "Traceback", "  at "):
+        if sep in msg:
+            msg = msg.split(sep)[0].strip()
+    return msg[:max_len] if len(msg) > max_len else msg

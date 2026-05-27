@@ -74,6 +74,8 @@ class NatsConfig:
 @dataclass
 class ServiceConfig:
     max_video_size: int = 100 * 1024 * 1024
+    inline_preview_max_bytes: int = 20 * 1024 * 1024
+    archive_upload_timeout_seconds: int = 30
     supported_content_types: set[str] = field(default_factory=lambda: {"video/mp4", "video/quicktime"})
 
 
@@ -159,6 +161,8 @@ def load_config(*, require_worker_dependencies: bool = False) -> Config:
         ),
         service=ServiceConfig(
             max_video_size=_env_int("MAX_VIDEO_SIZE", 100 * 1024 * 1024),
+            inline_preview_max_bytes=_env_int("AI_INLINE_PREVIEW_MAX_BYTES", 20 * 1024 * 1024),
+            archive_upload_timeout_seconds=_env_int("AI_ARCHIVE_UPLOAD_TIMEOUT_SECONDS", 30),
         ),
         gemini=GeminiConfig(
             api_key=_env("GEMINI_API_KEY", ""),
@@ -210,6 +214,10 @@ def _validate(cfg: Config, *, require_worker_dependencies: bool) -> None:
         raise ValueError("WORKER_CONCURRENCY must be >= 1")
     if cfg.worker.ack_progress_interval_seconds <= 0:
         raise ValueError("WORKER_ACK_PROGRESS_INTERVAL_SECONDS must be >= 1")
+    if cfg.service.inline_preview_max_bytes <= 0:
+        raise ValueError("AI_INLINE_PREVIEW_MAX_BYTES must be positive")
+    if cfg.service.archive_upload_timeout_seconds <= 0:
+        raise ValueError("AI_ARCHIVE_UPLOAD_TIMEOUT_SECONDS must be >= 1")
     if require_worker_dependencies and not cfg.gemini.api_key:
         raise ValueError("GEMINI_API_KEY is required")
     if cfg.face_match.provider != "aws_rekognition":

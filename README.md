@@ -1,14 +1,14 @@
 # vihi-ai-service
 
-ConnectRPC API and worker runtime for asynchronous Gemini-based post media pre-analysis.
+ConnectRPC API and worker runtime for Gemini-based media analysis.
 
 ## Responsibilities
 
-- issue presigned upload URLs for video analysis input
-- create and track generic post media analysis jobs
-- publish CloudEvents (type `ai.analysis.submitted`) to `vihi.ai.analysis.events.v1`
+- accept 1 FPS post preview uploads directly through ConnectRPC
+- run inline Gemini post analysis and backend R2 archival in parallel
+- create and track post media analysis jobs
 - expose polling/list APIs for job status and results
-- process normal-post and gig-post media jobs from the same codebase/image
+- process internal analysis jobs from the same codebase/image
 
 ## Local Run
 
@@ -24,8 +24,7 @@ ConnectRPC API and worker runtime for asynchronous Gemini-based post media pre-a
 ## Key Endpoints
 
 - ConnectRPC:
-- `ai.v1.AIService/InitiatePostMediaAnalysisUpload`
-- `ai.v1.AIService/SubmitPostMediaAnalysis`
+- `ai.v1.AIService/AnalyzePostMediaPreview`
 - `ai.v1.AIService/GetPostMediaAnalysisJob`
 - `ai.v1.AIService/ListMyPostMediaAnalysisJobs`
 - Health:
@@ -35,5 +34,5 @@ ConnectRPC API and worker runtime for asynchronous Gemini-based post media pre-a
 ## Notes
 
 - Authentication relies on gateway headers (`X-User-ID`, `X-Authenticated=true`).
-- Object ownership is enforced by key prefix: `ai/post-media/{normal-post|gig-post}/{user_id}/...`.
+- Archived previews are stored under `ai/post-media/{normal-post|gig-post}/{user_id}/{job_id}/source/preview{ext}`.
 - Kubernetes keeps runtime split with separate `ai-service` and `ai-worker` deployments using the same image.

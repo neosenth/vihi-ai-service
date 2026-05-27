@@ -71,6 +71,37 @@ class JobService:
             await self._publish_submitted(row)
         return row, deduped
 
+    async def create_direct_post_job(
+        self,
+        *,
+        user_id: str,
+        job_type: str,
+        client_request_id: str,
+        force_rerun: bool,
+        location_latitude: float,
+        location_longitude: float,
+        media_sha256: str,
+        media_size_bytes: int,
+        content_type: str,
+    ) -> tuple[dict, bool]:
+        normalized_latitude = None
+        normalized_longitude = None
+        if location_latitude != 0.0 or location_longitude != 0.0:
+            normalized_latitude = location_latitude
+            normalized_longitude = location_longitude
+        rec, deduped = await self._repo.create_direct_post_job_atomic(
+            user_id=user_id,
+            job_type=job_type,
+            client_request_id=client_request_id,
+            force_rerun=force_rerun,
+            location_latitude=normalized_latitude,
+            location_longitude=normalized_longitude,
+            media_sha256=media_sha256,
+            media_size_bytes=media_size_bytes,
+            content_type=content_type,
+        )
+        return self._record_to_dict(rec), deduped
+
     async def submit_selfie_liveness_job(
         self,
         *,
@@ -175,16 +206,40 @@ class JobService:
         total = await self._repo.count_jobs(user_id, job_type, status)
         return [self._record_to_dict(r) for r in rows], total
 
+    async def mark_succeeded(self, job_id: str, result_json: dict[str, Any]) -> dict | None:
+        await self._repo.mark_succeeded(job_id, result_json)
+        return await self.get_job(job_id)
+
+    async def mark_failed(self, job_id: str, error_message: str) -> dict | None:
+        await self._repo.mark_failed(job_id, error_message)
+        return await self.get_job(job_id)
+
+    async def mark_archive_stored(self, job_id: str, *, s3_bucket: str, s3_key: str) -> dict | None:
+        await self._repo.mark_archive_stored(job_id, s3_bucket=s3_bucket, s3_key=s3_key)
+        return await self.get_job(job_id)
+
+    async def mark_archive_failed(self, job_id: str, error_message: str) -> dict | None:
+        await self._repo.mark_archive_failed(job_id, error_message)
+        return await self.get_job(job_id)
+
+    async def publish_archive_repair_requested(self, row: dict) -> None:
+        if not self._js:
+            return
+        await self._publish_event("ai.analysis.archive_repair_requested", row)
+
     async def _publish_submitted(self, row: dict) -> None:
+        await self._publish_event("ai.analysis.submitted", row)
+
+    async def _publish_event(self, event_type: str, data: dict) -> None:
         if not self._js:
             return
         event = {
             "specversion": "1.0",
-            "type": "ai.analysis.submitted",
+            "type": event_type,
             "source": self._cfg.server.service_name,
             "id": str(uuid4()),
             "time": datetime.now(timezone.utc).isoformat(),
-            "data": row,
+            "data": data,
         }
         payload = json.dumps(event).encode("utf-8")
         subject = self._cfg.nats.subject_ai_events
@@ -207,12 +262,17 @@ class JobService:
             "user_id": rec["user_id"],
             "job_type": rec["job_type"],
             "status": rec["status"],
-            "s3_bucket": rec["s3_bucket"],
-            "s3_key": rec["s3_key"],
+            "s3_bucket": rec["s3_bucket"] or "",
+            "s3_key": rec["s3_key"] or "",
             "upload_session_id": rec["upload_session_id"] or "",
             "client_request_id": rec["client_request_id"] or "",
             "deduplicated": bool(rec["deduplicated"]),
             "error_message": rec["error_message"] or "",
+            "archive_status": rec.get("archive_status") or "stored",
+            "archive_error_message": rec.get("archive_error_message") or "",
+            "media_sha256": rec.get("media_sha256") or "",
+            "media_size_bytes": int(rec["media_size_bytes"]) if rec.get("media_size_bytes") is not None else 0,
+            "content_type": rec.get("content_type") or "",
             "result_json": rec["result_json"],
             "attempt_id": rec.get("attempt_id") or "",
             "video_sha256": rec.get("video_sha256") or "",

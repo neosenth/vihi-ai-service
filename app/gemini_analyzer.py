@@ -76,6 +76,53 @@ class GeminiAnalyzer:
             liveness_context=liveness_context,
         )
 
+    async def analyze_inline_bytes(
+        self,
+        video_bytes: bytes,
+        filename: str,
+        content_type: str,
+        *,
+        job_type: str,
+        latitude: float | None,
+        longitude: float | None,
+    ) -> dict:
+        if job_type not in {JOB_TYPE_NORMAL_POST, JOB_TYPE_GIG_POST}:
+            raise ValueError("inline video analysis is only supported for post media jobs")
+        if not video_bytes:
+            raise ValueError("analysis video is empty")
+
+        prompt = self._build_prompt(job_type, latitude, longitude, None)
+        schema = ANALYSIS_RESPONSE_SCHEMAS[job_type]
+        mime_type = (content_type or "").strip() or self._mime_from_filename(filename)
+        video_part = types.Part.from_bytes(data=video_bytes, mime_type=mime_type)
+
+        logger.debug(
+            "Analyzing inline preview video: %s (%s bytes, %s)",
+            filename,
+            len(video_bytes),
+            mime_type,
+        )
+        try:
+            resp = await asyncio.to_thread(
+                self._client.models.generate_content,
+                model=self._cfg.gemini.model,
+                contents=[video_part, types.Part.from_text(text=prompt)],
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=schema,
+                ),
+            )
+        except errors.APIError as exc:
+            logger.error(
+                "Gemini inline generate_content failed code=%s status=%s message=%s",
+                getattr(exc, "code", None),
+                getattr(exc, "status", None),
+                getattr(exc, "message", str(exc)),
+            )
+            raise
+
+        return self._parse_json_response(resp.text, job_type)
+
     async def _analyze_uploadable(
         self,
         uploadable: object,
@@ -119,15 +166,7 @@ class GeminiAnalyzer:
                 )
                 raise
 
-            text = (resp.text or "").strip()
-            if not text:
-                raise ValueError("Gemini returned an empty JSON response")
-            try:
-                parsed = json.loads(text)
-            except json.JSONDecodeError as exc:
-                logger.error("Gemini returned invalid JSON: %r - %s", text[:200], exc)
-                raise ValueError("Gemini returned invalid JSON") from exc
-            return validate_analysis_result(parsed, job_type)
+            return self._parse_json_response(resp.text, job_type)
         finally:
             await self._delete_remote_file(uploaded.name)
 
@@ -171,6 +210,18 @@ class GeminiAnalyzer:
         if job_type == JOB_TYPE_NORMAL_POST:
             return _build_normal_post_prompt(latitude, longitude)
         raise ValueError("unsupported job_type")
+
+    @staticmethod
+    def _parse_json_response(text: str | None, job_type: str) -> dict:
+        text = (text or "").strip()
+        if not text:
+            raise ValueError("Gemini returned an empty JSON response")
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            logger.error("Gemini returned invalid JSON: %r - %s", text[:200], exc)
+            raise ValueError("Gemini returned invalid JSON") from exc
+        return validate_analysis_result(parsed, job_type)
 
 
 def _uploadable_size(uploadable: object) -> int:

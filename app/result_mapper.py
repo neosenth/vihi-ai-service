@@ -27,6 +27,15 @@ def status_to_proto(status: str) -> int:
     return mapping.get(status, ai_pb2.POST_MEDIA_ANALYSIS_JOB_STATUS_UNSPECIFIED)
 
 
+def archive_status_to_proto(status: str) -> int:
+    mapping = {
+        "pending": ai_pb2.POST_MEDIA_ANALYSIS_ARCHIVE_STATUS_PENDING,
+        "stored": ai_pb2.POST_MEDIA_ANALYSIS_ARCHIVE_STATUS_STORED,
+        "failed": ai_pb2.POST_MEDIA_ANALYSIS_ARCHIVE_STATUS_FAILED,
+    }
+    return mapping.get(status, ai_pb2.POST_MEDIA_ANALYSIS_ARCHIVE_STATUS_UNSPECIFIED)
+
+
 def job_type_to_proto(job_type: str) -> int:
     mapping = {
         JOB_TYPE_NORMAL_POST: ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST,
@@ -70,12 +79,17 @@ def to_proto_job(row: dict) -> ai_pb2.PostMediaAnalysisJob:
         user_id=row["user_id"],
         job_type=job_type_to_proto(row["job_type"]),
         status=status,
-        s3_bucket=row["s3_bucket"],
-        s3_key=row["s3_key"],
-        upload_session_id=row["upload_session_id"],
-        client_request_id=row["client_request_id"],
-        deduplicated=row["deduplicated"],
+        s3_bucket=row.get("s3_bucket", ""),
+        s3_key=row.get("s3_key", ""),
+        upload_session_id=row.get("upload_session_id", ""),
+        client_request_id=row.get("client_request_id", ""),
+        deduplicated=row.get("deduplicated", False),
         error_message=error_message,
+        archive_status=archive_status_to_proto(row.get("archive_status", "")),
+        archive_error_message=row.get("archive_error_message", ""),
+        media_sha256=row.get("media_sha256", ""),
+        media_size_bytes=int(row.get("media_size_bytes") or 0),
+        content_type=row.get("content_type", ""),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         started_at=row["started_at"],

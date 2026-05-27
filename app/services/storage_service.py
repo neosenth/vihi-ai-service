@@ -118,3 +118,42 @@ class StorageService:
 
     def head_object(self, bucket: str, key: str) -> None:
         self._s3.head_object(Bucket=bucket, Key=key)
+
+    def head_object_info(self, bucket: str, key: str) -> dict:
+        return self._s3.head_object(Bucket=bucket, Key=key)
+
+    def post_analysis_archive_location(self, *, user_id: str, job_id: str, job_type: str, filename: str) -> dict:
+        ext = _sanitize_filename(filename)
+        type_segment = job_type.replace("_", "-")
+        return {
+            "s3_bucket": self._cfg.s3.media_bucket,
+            "s3_key": f"ai/post-media/{type_segment}/{user_id}/{job_id}/source/preview{ext}",
+        }
+
+    def put_post_analysis_archive(
+        self,
+        *,
+        user_id: str,
+        job_id: str,
+        job_type: str,
+        filename: str,
+        content_type: str,
+        media: bytes,
+    ) -> dict:
+        location = self.post_analysis_archive_location(
+            user_id=user_id,
+            job_id=job_id,
+            job_type=job_type,
+            filename=filename,
+        )
+        resp = self._s3.put_object(
+            Bucket=location["s3_bucket"],
+            Key=location["s3_key"],
+            Body=media,
+            ContentType=content_type,
+        )
+        return {
+            "s3_bucket": location["s3_bucket"],
+            "s3_key": location["s3_key"],
+            "etag": str(resp.get("ETag") or "").strip('"'),
+        }
