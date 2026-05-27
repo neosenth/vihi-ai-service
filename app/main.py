@@ -14,6 +14,7 @@ from starlette.routing import Mount, Route
 
 from app.config import load_config
 from app.handlers.ai_handler import AIHandler
+from app.inline_preview_limiter import InlinePreviewConcurrencyLimiter
 from app.handlers.internal_ai_handler import InternalAIHandler
 from app.repository.job_repository import JobRepository
 from app.services.job_service import JobService
@@ -73,7 +74,14 @@ app = Starlette(
     routes=[
         Route("/health", health, methods=["GET"]),
         Route("/ready", ready, methods=["GET"]),
-        Mount("/", app=ConnectAppMux()),
+        Mount(
+            "/",
+            app=InlinePreviewConcurrencyLimiter(
+                ConnectAppMux(),
+                max_in_flight=cfg.service.inline_analysis_max_in_flight_per_pod,
+                max_body_bytes=cfg.service.inline_preview_max_bytes + 1024 * 1024,
+            ),
+        ),
     ]
 )
 

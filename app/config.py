@@ -75,6 +75,7 @@ class NatsConfig:
 class ServiceConfig:
     max_video_size: int = 100 * 1024 * 1024
     inline_preview_max_bytes: int = 20 * 1024 * 1024
+    inline_analysis_max_in_flight_per_pod: int = 12
     archive_upload_timeout_seconds: int = 30
     supported_content_types: set[str] = field(default_factory=lambda: {"video/mp4", "video/quicktime"})
 
@@ -162,6 +163,7 @@ def load_config(*, require_worker_dependencies: bool = False) -> Config:
         service=ServiceConfig(
             max_video_size=_env_int("MAX_VIDEO_SIZE", 100 * 1024 * 1024),
             inline_preview_max_bytes=_env_int("AI_INLINE_PREVIEW_MAX_BYTES", 20 * 1024 * 1024),
+            inline_analysis_max_in_flight_per_pod=_env_int("AI_INLINE_ANALYSIS_MAX_IN_FLIGHT_PER_POD", 12),
             archive_upload_timeout_seconds=_env_int("AI_ARCHIVE_UPLOAD_TIMEOUT_SECONDS", 30),
         ),
         gemini=GeminiConfig(
@@ -216,6 +218,8 @@ def _validate(cfg: Config, *, require_worker_dependencies: bool) -> None:
         raise ValueError("WORKER_ACK_PROGRESS_INTERVAL_SECONDS must be >= 1")
     if cfg.service.inline_preview_max_bytes <= 0:
         raise ValueError("AI_INLINE_PREVIEW_MAX_BYTES must be positive")
+    if cfg.service.inline_analysis_max_in_flight_per_pod <= 0:
+        raise ValueError("AI_INLINE_ANALYSIS_MAX_IN_FLIGHT_PER_POD must be positive")
     if cfg.service.archive_upload_timeout_seconds <= 0:
         raise ValueError("AI_ARCHIVE_UPLOAD_TIMEOUT_SECONDS must be >= 1")
     if require_worker_dependencies and not cfg.gemini.api_key:

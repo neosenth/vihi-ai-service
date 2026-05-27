@@ -34,5 +34,6 @@ ConnectRPC API and worker runtime for Gemini-based media analysis.
 ## Notes
 
 - Authentication relies on gateway headers (`X-User-ID`, `X-Authenticated=true`).
+- Inline post preview analysis is capped by `AI_INLINE_ANALYSIS_MAX_IN_FLIGHT_PER_POD` before the service reads large request bodies.
 - Archived previews are stored under `ai/post-media/{normal-post|gig-post}/{user_id}/{job_id}/source/preview{ext}`.
 - Kubernetes keeps runtime split with separate `ai-service` and `ai-worker` deployments using the same image.
