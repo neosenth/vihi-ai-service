@@ -1,6 +1,6 @@
 APP_NAME=vihi-ai-service
 PYTHON=poetry run python
-PYTEST=poetry run pytest
+PYTEST=poetry run python -m pytest
 DOCKER_IMAGE=cr.xsenth.com/neosenth/vihi-ai-service
 DATABASE_URL?=postgresql://vihi:vihi123@localhost:5432/vihi_ai?sslmode=disable
 SDK_REPO=https://git.xsenth.com/neosenth/vihi-gen-python.git

@@ -10,14 +10,26 @@ from app.config import Config, DatabaseConfig, NatsConfig, S3Config, ServerConfi
 
 _ai_connect_stub = types.ModuleType("ai.v1.ai_connect")
 _ai_connect_stub.AIService = object
+_ai_connect_stub.InternalAIService = object
 sys.modules.setdefault("ai.v1.ai_connect", _ai_connect_stub)
 
+from connectrpc.errors import ConnectError
+
 from app.handlers.ai_handler import AIHandler
+from app.handlers.internal_ai_handler import InternalAIHandler
 
 
 class _FakeRequestContext:
     def request_headers(self):
         return {"X-User-ID": "user-1", "X-Authenticated": "true"}
+
+
+class _FakeInternalRequestContext:
+    def __init__(self, headers):
+        self._headers = headers
+
+    def request_headers(self):
+        return self._headers
 
 
 class _FakeStorageService:
@@ -108,6 +120,19 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.job.result.gig_post.currency, "USD")
         self.assertEqual(list(response.job.result.gig_post.hashtags), ["macbook", "repair"])
         self.assertEqual(job_service.last_submit["job_type"], "gig_post")
+
+
+class InternalAIHandlerAuthTest(unittest.TestCase):
+    def test_require_internal_accepts_service_name_without_token(self) -> None:
+        handler = InternalAIHandler(Config(), _FakeJobService())
+
+        handler._require_internal(_FakeInternalRequestContext({"X-Service-Name": "vihi-verification-service"}))
+
+    def test_require_internal_rejects_missing_service_name(self) -> None:
+        handler = InternalAIHandler(Config(), _FakeJobService())
+
+        with self.assertRaises(ConnectError):
+            handler._require_internal(_FakeInternalRequestContext({}))
 
 
 if __name__ == "__main__":

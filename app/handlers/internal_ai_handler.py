@@ -114,9 +114,8 @@ class InternalAIHandler(InternalAIService):
         return ai_pb2.GetGovernmentIdFaceMatchJobResponse(job=to_proto_government_id_face_match_job(row))
 
     def _require_internal(self, ctx: RequestContext) -> None:
-        token = _header_get(ctx, "X-Service-Token")
         service_name = _header_get(ctx, "X-Service-Name")
-        if not service_name or token != self._cfg.server.internal_api_token:
+        if not service_name:
             raise ConnectError(Code.UNAUTHENTICATED, "internal service authentication required")
 
     def _validate_liveness_request(self, request: ai_pb2.CreateSelfieLivenessAnalysisJobRequest) -> None:

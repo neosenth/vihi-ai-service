@@ -37,7 +37,6 @@ class ServerConfig:
     port: int = 8013
     enable_reflection: bool = True
     service_name: str = "vihi-ai-service"
-    internal_api_token: str = ""
 
 
 @dataclass
@@ -131,7 +130,6 @@ def load_config(*, require_worker_dependencies: bool = False) -> Config:
             port=_env_int("SERVER_PORT", 8013),
             enable_reflection=_env_bool("SERVER_ENABLE_REFLECTION", True),
             service_name=_env("SERVICE_NAME", "vihi-ai-service"),
-            internal_api_token=_env("AI_INTERNAL_API_TOKEN", _env("NATS_AUTH_TOKEN", "")),
         ),
         database=DatabaseConfig(
             url=db_url,
@@ -208,8 +206,6 @@ def _validate(cfg: Config, *, require_worker_dependencies: bool) -> None:
         raise ValueError("NATS_SUBJECT_USER_EVENTS is required")
     if not cfg.nats.durable:
         raise ValueError("NATS_DURABLE is required")
-    if len(cfg.server.internal_api_token.strip()) < 24:
-        raise ValueError("AI_INTERNAL_API_TOKEN must be at least 24 characters")
     if cfg.worker.concurrency <= 0:
         raise ValueError("WORKER_CONCURRENCY must be >= 1")
     if cfg.worker.ack_progress_interval_seconds <= 0:
