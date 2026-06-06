@@ -44,9 +44,10 @@ class _FakeStorageService:
         self.archive_calls = []
 
     def post_analysis_archive_location(self, *, user_id: str, job_id: str, job_type: str, filename: str) -> dict:
+        ext = filename[filename.rfind(".") :] if "." in filename else ".mp4"
         return {
             "s3_bucket": "bucket",
-            "s3_key": f"ai/post-media/{job_type.replace('_', '-')}/{user_id}/{job_id}/source/preview.mp4",
+            "s3_key": f"ai/post-media/{job_type.replace('_', '-')}/{user_id}/{job_id}/source/preview{ext}",
         }
 
     def put_post_analysis_archive(
@@ -254,6 +255,31 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job_service.last_create["media_size_bytes"], len(b"preview-bytes"))
         self.assertEqual(storage.archive_calls[0]["media"], b"preview-bytes")
         self.assertEqual(analyzer.calls[0]["content_type"], "video/mp4")
+
+    async def test_analyze_post_media_preview_accepts_webm_archive_and_analysis(self) -> None:
+        job_service = _FakeJobService()
+        storage = _FakeStorageService()
+        analyzer = _FakeAnalyzer()
+        handler = self._handler(storage=storage, jobs=job_service, analyzer=analyzer)
+
+        response = await handler.analyze_post_media_preview(
+            ai_pb2.AnalyzePostMediaPreviewRequest(
+                job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST,
+                filename="preview.webm",
+                content_type="video/webm",
+                media=b"webm-preview-bytes",
+                client_request_id="client-1",
+            ),
+            _FakeRequestContext(),
+        )
+
+        self.assertEqual(response.job.content_type, "video/webm")
+        self.assertEqual(job_service.last_create["content_type"], "video/webm")
+        self.assertEqual(storage.archive_calls[0]["filename"], "preview.webm")
+        self.assertEqual(storage.archive_calls[0]["content_type"], "video/webm")
+        self.assertIn("/source/preview.webm", job_service.row["s3_key"])
+        self.assertEqual(analyzer.calls[0]["filename"], "preview.webm")
+        self.assertEqual(analyzer.calls[0]["content_type"], "video/webm")
 
     async def test_analyze_post_media_preview_returns_stored_deduped_result(self) -> None:
         job_service = _FakeJobService(

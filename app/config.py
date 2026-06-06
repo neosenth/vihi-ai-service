@@ -77,7 +77,9 @@ class ServiceConfig:
     inline_preview_max_bytes: int = 20 * 1024 * 1024
     inline_analysis_max_in_flight_per_pod: int = 12
     archive_upload_timeout_seconds: int = 30
-    supported_content_types: set[str] = field(default_factory=lambda: {"video/mp4", "video/quicktime"})
+    supported_content_types: set[str] = field(
+        default_factory=lambda: {"video/mp4", "video/quicktime", "video/webm"}
+    )
 
 
 @dataclass
