@@ -163,7 +163,7 @@ def _analysis_result() -> dict:
             "is_mixed_language": False,
         },
         "gig_post": {
-            "category": "repair",
+            "category": "makeup",
             "title": "MacBook Performance Repair",
             "description": "Diagnose and improve a slow MacBook.",
             "estimated_price": 1200,

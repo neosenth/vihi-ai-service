@@ -308,15 +308,15 @@ Return exactly:
 
 def _build_gig_prompt(latitude: float | None, longitude: float | None) -> str:
     return f"""
-You are an expert AI analyzer for VIHI gig-post videos.
-Your job is to understand what service requirement the poster is expressing and convert it into a high-quality gig listing draft.
+You are an expert AI analyzer for VIHI celebration-booking videos.
+Your job is to understand what celebration service requirement the poster is expressing and convert it into a high-quality booking listing draft for makeup and decor services in Bangalore.
 
 Watch the entire video carefully. Use both audio and visuals:
 - spoken words, tone, and intent
-- visible activity, tools, materials, and work environment
+- visible celebration setting, props, decor elements, and makeup looks
 - people involved and who appears to need the service
 - on-screen text, captions, signs, or brand names
-- service context, difficulty, urgency, and quality expectations
+- event context, scale, urgency, and quality expectations
 
 {_locale_rules()}
 
@@ -325,10 +325,11 @@ LOCATION CONTEXT:
 Use coordinates to reason about local currency, market pricing, service availability, and language context.
 
 GIG POST RULES:
-- Infer the actual buyer-side service requirement, not just a broad category.
+- Infer the actual buyer-side celebration service requirement, not just a broad category.
 - title and description must be in the dominant spoken language/script when speech is present.
-- If the video is a service offer or demo, convert it into the most likely buyer-side gig requirement.
+- If the video is a service offer or portfolio demo, convert it into the most likely buyer-side booking requirement.
 - estimated_price must be a fair local market price in whole ISO 4217 currency units.
+- category must be exactly one of: makeup, decor.
 - gig_type must be exactly one of: onsite, remote, hybrid.
 - urgency must be exactly one of: urgent, high_priority, regular.
 - hashtags should be relevant and without '#'.
@@ -346,7 +347,7 @@ Return exactly:
     "is_mixed_language": false
   }},
   "gig_post": {{
-    "category": "repair",
+    "category": "makeup",
     "title": "Clear buyer-side gig title",
     "description": "A concise description of the service the poster needs.",
     "estimated_price": 1,

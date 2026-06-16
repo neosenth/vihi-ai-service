@@ -30,6 +30,7 @@ SUPPORTED_AUDIO_LOCALES: Final[tuple[str, ...]] = (
 
 CANONICAL_GIG_TYPES: Final[frozenset[str]] = frozenset({"onsite", "remote", "hybrid"})
 CANONICAL_URGENCY: Final[frozenset[str]] = frozenset({"urgent", "high_priority", "regular"})
+CANONICAL_CATEGORIES: Final[frozenset[str]] = frozenset({"makeup", "decor"})
 
 _CURRENCY_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{3}$")
 _LOCALE_BY_BASE: Final[dict[str, str]] = {code.split("-", 1)[0]: code for code in SUPPORTED_AUDIO_LOCALES}
@@ -101,7 +102,7 @@ GIG_POST_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
                 "urgency",
             ],
             "properties": {
-                "category": {"type": "string", "minLength": 1},
+                "category": {"type": "string", "enum": sorted(CANONICAL_CATEGORIES)},
                 "title": {"type": "string", "minLength": 1},
                 "description": {"type": "string", "minLength": 1},
                 "estimated_price": {"type": "integer", "minimum": 1},
@@ -341,8 +342,15 @@ def _validate_gig_post_result(payload: object) -> dict[str, Any]:
     if not isinstance(urgency, str) or urgency not in CANONICAL_URGENCY:
         raise ValueError("gig_post.urgency must be one of: urgent, high_priority, regular")
 
+    category_raw = payload["category"]
+    if not isinstance(category_raw, str):
+        raise ValueError("gig_post.category must be a string")
+    category = category_raw.strip().lower()
+    if category not in CANONICAL_CATEGORIES:
+        raise ValueError("gig_post.category must be one of: makeup, decor")
+
     return {
-        "category": _validated_text(payload["category"], "gig_post.category"),
+        "category": category,
         "title": _validated_text(payload["title"], "gig_post.title"),
         "description": _validated_text(payload["description"], "gig_post.description"),
         "estimated_price": estimated_price,
