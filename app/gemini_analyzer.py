@@ -279,7 +279,7 @@ NORMAL POST WRITING RULES:
 - hashtags should be short, relevant, and without '#'.
 - topics should be normalized content topics, not hashtags.
 - category should be 1-2 concise words.
-- Do not create a service/gig request. This is a normal post, not a hiring post.
+- Do not create a service request. This is a normal post, not a hiring post.
 - Do not add unsupported claims.
 
 OUTPUT:
