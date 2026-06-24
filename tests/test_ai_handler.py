@@ -162,16 +162,11 @@ def _analysis_result() -> dict:
             "speech_present": True,
             "is_mixed_language": False,
         },
-        "gig_post": {
-            "category": "makeup",
-            "title": "MacBook Performance Repair",
-            "description": "Diagnose and improve a slow MacBook.",
-            "estimated_price": 1200,
-            "currency": "USD",
+        "normal_post": {
+            "suggested_description": "Diagnose and improve a slow MacBook.",
             "hashtags": ["macbook", "repair"],
-            "gig_type": "onsite",
-            "estimated_duration": "3 hours",
-            "urgency": "high_priority",
+            "topics": ["tech"],
+            "category": "lifestyle",
         },
     }
 
@@ -180,7 +175,7 @@ def _row(**overrides) -> dict:
     row = {
         "id": "job-1",
         "user_id": "user-1",
-        "job_type": "gig_post",
+        "job_type": "normal_post",
         "status": "new",
         "s3_bucket": "",
         "s3_key": "",
@@ -235,7 +230,7 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
 
         response = await handler.analyze_post_media_preview(
             ai_pb2.AnalyzePostMediaPreviewRequest(
-                job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST,
+                job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST,
                 filename="preview.mp4",
                 content_type="video/mp4",
                 media=b"preview-bytes",
@@ -245,13 +240,13 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(response.job.id, "job-1")
-        self.assertEqual(response.job.job_type, ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST)
+        self.assertEqual(response.job.job_type, ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST)
         self.assertEqual(response.job.result.audio_language.primary_locale, "en-IN")
-        self.assertEqual(response.job.result.gig_post.currency, "USD")
-        self.assertEqual(list(response.job.result.gig_post.hashtags), ["macbook", "repair"])
+        self.assertEqual(response.job.result.normal_post.suggested_description, "Diagnose and improve a slow MacBook.")
+        self.assertEqual(list(response.job.result.normal_post.hashtags), ["macbook", "repair"])
         self.assertEqual(response.job.archive_status, ai_pb2.POST_MEDIA_ANALYSIS_ARCHIVE_STATUS_STORED)
         self.assertEqual(response.job.content_type, "video/mp4")
-        self.assertEqual(job_service.last_create["job_type"], "gig_post")
+        self.assertEqual(job_service.last_create["job_type"], "normal_post")
         self.assertEqual(job_service.last_create["media_size_bytes"], len(b"preview-bytes"))
         self.assertEqual(storage.archive_calls[0]["media"], b"preview-bytes")
         self.assertEqual(analyzer.calls[0]["content_type"], "video/mp4")
@@ -264,7 +259,7 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
 
         response = await handler.analyze_post_media_preview(
             ai_pb2.AnalyzePostMediaPreviewRequest(
-                job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST,
+                job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST,
                 filename="preview.webm",
                 content_type="video/webm",
                 media=b"webm-preview-bytes",
@@ -287,7 +282,7 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
                 status="succeeded",
                 archive_status="stored",
                 s3_bucket="bucket",
-                s3_key="ai/post-media/gig-post/user-1/job-1/source/preview.mp4",
+                s3_key="ai/post-media/normal-post/user-1/job-1/source/preview.mp4",
                 result_json=_analysis_result(),
                 content_type="video/mp4",
                 media_size_bytes=10,
@@ -299,7 +294,7 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
 
         response = await handler.analyze_post_media_preview(
             ai_pb2.AnalyzePostMediaPreviewRequest(
-                job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST,
+                job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST,
                 filename="preview.mp4",
                 content_type="video/mp4",
                 media=b"preview-bytes",
@@ -324,7 +319,7 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ConnectError):
             await handler.analyze_post_media_preview(
                 ai_pb2.AnalyzePostMediaPreviewRequest(
-                    job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST,
+                    job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST,
                     filename="preview.mp4",
                     content_type="video/mp4",
                     media=b"preview-bytes",
@@ -348,7 +343,7 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ConnectError):
             await handler.analyze_post_media_preview(
                 ai_pb2.AnalyzePostMediaPreviewRequest(
-                    job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST,
+                    job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST,
                     filename="preview.mp4",
                     content_type="video/mp4",
                     media=b"preview-bytes",
@@ -366,7 +361,7 @@ class AIHandlerTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ConnectError):
             await handler.analyze_post_media_preview(
                 ai_pb2.AnalyzePostMediaPreviewRequest(
-                    job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST,
+                    job_type=ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST,
                     filename="preview.mp4",
                     content_type="video/mp4",
                     media=b"too-large",

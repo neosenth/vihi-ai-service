@@ -14,7 +14,7 @@ import ai.v1.ai_pb2 as ai_pb2
 from ai.v1.ai_connect import AIService
 import common.v1.pagination_pb2 as pagination_pb2
 
-from app.analysis_contract import JOB_TYPE_GIG_POST, JOB_TYPE_NORMAL_POST
+from app.analysis_contract import JOB_TYPE_NORMAL_POST
 from app.config import Config
 from app.gemini_analyzer import GeminiAnalyzer
 from app.result_mapper import to_proto_job
@@ -216,7 +216,6 @@ class AIHandler(AIService):
 def _proto_job_type_to_db(job_type: int) -> str:
     mapping = {
         ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST: JOB_TYPE_NORMAL_POST,
-        ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST: JOB_TYPE_GIG_POST,
     }
     return mapping.get(job_type, "")
 

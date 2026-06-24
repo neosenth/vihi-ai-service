@@ -20,7 +20,6 @@ from nats.errors import TimeoutError as NATSTimeoutError
 from nats.js.client import JetStreamContext
 
 from app.analysis_contract import (
-    JOB_TYPE_GIG_POST,
     JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
     JOB_TYPE_NORMAL_POST,
     JOB_TYPE_SELFIE_LIVENESS,
@@ -300,7 +299,7 @@ async def _process_message(
         s3_key = data.get("s3_key", "")
         if not job_id:
             raise ValueError("missing job id in event data")
-        if job_type in {JOB_TYPE_NORMAL_POST, JOB_TYPE_GIG_POST}:
+        if job_type == JOB_TYPE_NORMAL_POST:
             logger.info("Skipping post media submitted event %s; direct inline analysis handles this path", job_id)
             should_ack = True
             return
@@ -375,7 +374,7 @@ async def _handle_archive_repair_requested(*, repo: JobRepository, cfg, s3, data
     key = str(data.get("s3_key") or "").strip()
     if not job_id:
         raise ValueError("missing job id in archive repair event data")
-    if job_type not in {JOB_TYPE_NORMAL_POST, JOB_TYPE_GIG_POST}:
+    if job_type != JOB_TYPE_NORMAL_POST:
         raise ValueError("archive repair is only supported for post media jobs")
     if bucket != cfg.s3.media_bucket:
         raise ValueError("invalid archive repair bucket")

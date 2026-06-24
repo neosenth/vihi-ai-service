@@ -14,7 +14,6 @@ from google.genai import errors, types
 
 from app.analysis_contract import (
     ANALYSIS_RESPONSE_SCHEMAS,
-    JOB_TYPE_GIG_POST,
     JOB_TYPE_NORMAL_POST,
     JOB_TYPE_SELFIE_LIVENESS,
     SUPPORTED_AUDIO_LOCALES,
@@ -86,7 +85,7 @@ class GeminiAnalyzer:
         latitude: float | None,
         longitude: float | None,
     ) -> dict:
-        if job_type not in {JOB_TYPE_NORMAL_POST, JOB_TYPE_GIG_POST}:
+        if job_type != JOB_TYPE_NORMAL_POST:
             raise ValueError("inline video analysis is only supported for post media jobs")
         if not video_bytes:
             raise ValueError("analysis video is empty")
@@ -205,8 +204,6 @@ class GeminiAnalyzer:
     ) -> str:
         if job_type == JOB_TYPE_SELFIE_LIVENESS:
             return _build_selfie_liveness_prompt(latitude, longitude, liveness_context or {})
-        if job_type == JOB_TYPE_GIG_POST:
-            return _build_gig_prompt(latitude, longitude)
         if job_type == JOB_TYPE_NORMAL_POST:
             return _build_normal_post_prompt(latitude, longitude)
         raise ValueError("unsupported job_type")
@@ -301,61 +298,6 @@ Return exactly:
     "hashtags": ["relevant"],
     "topics": ["relevant topic"],
     "category": "lifestyle"
-  }}
-}}
-""".strip()
-
-
-def _build_gig_prompt(latitude: float | None, longitude: float | None) -> str:
-    return f"""
-You are an expert AI analyzer for VIHI celebration-booking videos.
-Your job is to understand what celebration service requirement the poster is expressing and convert it into a high-quality booking listing draft for makeup and decor services in Bangalore.
-
-Watch the entire video carefully. Use both audio and visuals:
-- spoken words, tone, and intent
-- visible celebration setting, props, decor elements, and makeup looks
-- people involved and who appears to need the service
-- on-screen text, captions, signs, or brand names
-- event context, scale, urgency, and quality expectations
-
-{_locale_rules()}
-
-LOCATION CONTEXT:
-{_location_context(latitude, longitude)}
-Use coordinates to reason about local currency, market pricing, service availability, and language context.
-
-GIG POST RULES:
-- Infer the actual buyer-side celebration service requirement, not just a broad category.
-- title and description must be in the dominant spoken language/script when speech is present.
-- If the video is a service offer or portfolio demo, convert it into the most likely buyer-side booking requirement.
-- estimated_price must be a fair local market price in whole ISO 4217 currency units.
-- category must be exactly one of: makeup, decor.
-- gig_type must be exactly one of: onsite, remote, hybrid.
-- urgency must be exactly one of: urgent, high_priority, regular.
-- hashtags should be relevant and without '#'.
-- Do not add unsupported facts.
-
-OUTPUT:
-Return ONLY valid JSON. No markdown. No explanation. No extra keys.
-Return exactly:
-{{
-  "audio_language": {{
-    "primary_locale": "",
-    "confidence": 0,
-    "alternatives": [],
-    "speech_present": false,
-    "is_mixed_language": false
-  }},
-  "gig_post": {{
-    "category": "makeup",
-    "title": "Clear buyer-side gig title",
-    "description": "A concise description of the service the poster needs.",
-    "estimated_price": 1,
-    "currency": "INR",
-    "hashtags": ["relevant"],
-    "gig_type": "onsite",
-    "estimated_duration": "1 hour",
-    "urgency": "regular"
   }}
 }}
 """.strip()

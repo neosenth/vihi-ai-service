@@ -3,9 +3,6 @@ from __future__ import annotations
 import unittest
 
 from app.analysis_contract import (
-    CANONICAL_CATEGORIES,
-    GIG_POST_RESPONSE_SCHEMA,
-    JOB_TYPE_GIG_POST,
     JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
     JOB_TYPE_SELFIE_LIVENESS,
     NORMAL_POST_RESPONSE_SCHEMA,
@@ -15,34 +12,9 @@ from app.analysis_contract import (
 )
 
 
-def _valid_gig_payload(**gig_overrides: object) -> dict:
-    gig_post = {
-        "category": "makeup",
-        "title": "Bridal makeup artist for wedding",
-        "description": "Need a makeup artist for a bridal celebration.",
-        "estimated_price": 500,
-        "currency": "INR",
-        "hashtags": ["bridalmakeup"],
-        "gig_type": "onsite",
-        "estimated_duration": "1 hour",
-        "urgency": "regular",
-    }
-    gig_post.update(gig_overrides)
-    return {
-        "audio_language": {
-            "primary_locale": "en-IN",
-            "confidence": 0.9,
-            "alternatives": [],
-            "speech_present": True,
-            "is_mixed_language": False,
-        },
-        "gig_post": gig_post,
-    }
-
-
 class AnalysisContractTest(unittest.TestCase):
     def test_response_schema_does_not_send_empty_locale_enum_to_gemini(self) -> None:
-        for schema in (NORMAL_POST_RESPONSE_SCHEMA, GIG_POST_RESPONSE_SCHEMA):
+        for schema in (NORMAL_POST_RESPONSE_SCHEMA,):
             primary_locale = schema["properties"]["audio_language"]["properties"]["primary_locale"]
             self.assertNotIn("enum", primary_locale)
 
@@ -83,19 +55,14 @@ class AnalysisContractTest(unittest.TestCase):
                         "speech_present": True,
                         "is_mixed_language": False,
                     },
-                    "gig_post": {
-                        "category": "makeup",
-                        "title": "Bridal makeup artist for wedding",
-                        "description": "Need a makeup artist for a bridal celebration.",
-                        "estimated_price": 500,
-                        "currency": "INR",
-                        "hashtags": ["bridalmakeup"],
-                        "gig_type": "onsite",
-                        "estimated_duration": "1 hour",
-                        "urgency": "regular",
+                    "normal_post": {
+                        "suggested_description": "A quiet sunset by the lake.",
+                        "hashtags": ["sunset"],
+                        "topics": ["nature"],
+                        "category": "lifestyle",
                     },
                 },
-                "gig_post",
+                "normal_post",
             )
 
     def test_selfie_liveness_schema_and_validation_are_pass_fail_only(self) -> None:
@@ -189,33 +156,6 @@ class AnalysisContractTest(unittest.TestCase):
                 },
                 JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
             )
-
-
-    def test_gig_category_schema_uses_curated_enum(self) -> None:
-        category = GIG_POST_RESPONSE_SCHEMA["properties"]["gig_post"]["properties"]["category"]
-        self.assertEqual(category["enum"], sorted(CANONICAL_CATEGORIES))
-        self.assertNotIn("minLength", category)
-        self.assertEqual(set(category["enum"]), {"makeup", "decor"})
-
-    def test_gig_curated_category_is_accepted(self) -> None:
-        for category in sorted(CANONICAL_CATEGORIES):
-            with self.subTest(category=category):
-                result = validate_analysis_result(_valid_gig_payload(category=category), JOB_TYPE_GIG_POST)
-                self.assertEqual(result["gig_post"]["category"], category)
-
-    def test_gig_category_is_normalized_to_clean_token(self) -> None:
-        result = validate_analysis_result(_valid_gig_payload(category="  MakeUp  "), JOB_TYPE_GIG_POST)
-        self.assertEqual(result["gig_post"]["category"], "makeup")
-
-    def test_gig_non_curated_category_raises(self) -> None:
-        for category in ("repair", "cleaning", "photography", "catering", ""):
-            with self.subTest(category=category):
-                with self.assertRaises(ValueError):
-                    validate_analysis_result(_valid_gig_payload(category=category), JOB_TYPE_GIG_POST)
-
-    def test_gig_non_string_category_raises(self) -> None:
-        with self.assertRaises(ValueError):
-            validate_analysis_result(_valid_gig_payload(category=123), JOB_TYPE_GIG_POST)
 
 
 if __name__ == "__main__":

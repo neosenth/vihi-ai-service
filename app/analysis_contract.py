@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any, Final
 
 JOB_TYPE_NORMAL_POST: Final[str] = "normal_post"
-JOB_TYPE_GIG_POST: Final[str] = "gig_post"
 JOB_TYPE_SELFIE_LIVENESS: Final[str] = "selfie_liveness"
 JOB_TYPE_GOVERNMENT_ID_FACE_MATCH: Final[str] = "government_id_face_match"
 SUPPORTED_JOB_TYPES: Final[frozenset[str]] = frozenset({
     JOB_TYPE_NORMAL_POST,
-    JOB_TYPE_GIG_POST,
     JOB_TYPE_SELFIE_LIVENESS,
     JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
 })
@@ -28,11 +25,6 @@ SUPPORTED_AUDIO_LOCALES: Final[tuple[str, ...]] = (
     "ml-IN",
 )
 
-CANONICAL_GIG_TYPES: Final[frozenset[str]] = frozenset({"onsite", "remote", "hybrid"})
-CANONICAL_URGENCY: Final[frozenset[str]] = frozenset({"urgent", "high_priority", "regular"})
-CANONICAL_CATEGORIES: Final[frozenset[str]] = frozenset({"makeup", "decor"})
-
-_CURRENCY_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{3}$")
 _LOCALE_BY_BASE: Final[dict[str, str]] = {code.split("-", 1)[0]: code for code in SUPPORTED_AUDIO_LOCALES}
 _SUPPORTED_LOCALE_SET: Final[frozenset[str]] = frozenset(SUPPORTED_AUDIO_LOCALES)
 
@@ -78,42 +70,6 @@ NORMAL_POST_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
                     "items": {"type": "string", "minLength": 1},
                 },
                 "category": {"type": "string", "minLength": 1},
-            },
-        },
-    },
-}
-
-GIG_POST_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
-    "type": "object",
-    "required": ["audio_language", "gig_post"],
-    "properties": {
-        "audio_language": _AUDIO_LANGUAGE_SCHEMA,
-        "gig_post": {
-            "type": "object",
-            "required": [
-                "category",
-                "title",
-                "description",
-                "estimated_price",
-                "currency",
-                "hashtags",
-                "gig_type",
-                "estimated_duration",
-                "urgency",
-            ],
-            "properties": {
-                "category": {"type": "string", "enum": sorted(CANONICAL_CATEGORIES)},
-                "title": {"type": "string", "minLength": 1},
-                "description": {"type": "string", "minLength": 1},
-                "estimated_price": {"type": "integer", "minimum": 1},
-                "currency": {"type": "string", "pattern": r"^[A-Z]{3}$"},
-                "hashtags": {
-                    "type": "array",
-                    "items": {"type": "string", "minLength": 1},
-                },
-                "gig_type": {"type": "string", "enum": sorted(CANONICAL_GIG_TYPES)},
-                "estimated_duration": {"type": "string", "minLength": 1},
-                "urgency": {"type": "string", "enum": sorted(CANONICAL_URGENCY)},
             },
         },
     },
@@ -212,7 +168,6 @@ GOVERNMENT_ID_FACE_MATCH_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
 
 ANALYSIS_RESPONSE_SCHEMAS: Final[dict[str, dict[str, Any]]] = {
     JOB_TYPE_NORMAL_POST: NORMAL_POST_RESPONSE_SCHEMA,
-    JOB_TYPE_GIG_POST: GIG_POST_RESPONSE_SCHEMA,
     JOB_TYPE_SELFIE_LIVENESS: SELFIE_LIVENESS_RESPONSE_SCHEMA,
     JOB_TYPE_GOVERNMENT_ID_FACE_MATCH: GOVERNMENT_ID_FACE_MATCH_RESPONSE_SCHEMA,
 }
@@ -221,7 +176,7 @@ ANALYSIS_RESPONSE_SCHEMAS: Final[dict[str, dict[str, Any]]] = {
 def normalize_job_type(value: str) -> str:
     normalized = str(value or "").strip().lower().replace("-", "_")
     if normalized not in SUPPORTED_JOB_TYPES:
-        raise ValueError("job_type must be normal_post, gig_post, selfie_liveness, or government_id_face_match")
+        raise ValueError("job_type must be normal_post, selfie_liveness, or government_id_face_match")
     return normalized
 
 
@@ -239,14 +194,9 @@ def validate_analysis_result(payload: object, job_type: str) -> dict[str, Any]:
     _require_exact_keys(payload, expected_payload_keys, "analysis result")
 
     audio_language = _validate_audio_language(payload["audio_language"])
-    if normalized_job_type == JOB_TYPE_NORMAL_POST:
-        return {
-            "audio_language": audio_language,
-            "normal_post": _validate_normal_post_result(payload["normal_post"]),
-        }
     return {
         "audio_language": audio_language,
-        "gig_post": _validate_gig_post_result(payload["gig_post"]),
+        "normal_post": _validate_normal_post_result(payload["normal_post"]),
     }
 
 
@@ -302,63 +252,6 @@ def _validate_normal_post_result(payload: object) -> dict[str, Any]:
         "hashtags": _validated_string_array(payload["hashtags"], "normal_post.hashtags"),
         "topics": _validated_string_array(payload["topics"], "normal_post.topics"),
         "category": _validated_text(payload["category"], "normal_post.category"),
-    }
-
-
-def _validate_gig_post_result(payload: object) -> dict[str, Any]:
-    if not isinstance(payload, dict):
-        raise ValueError("gig_post must be a JSON object")
-    _require_exact_keys(
-        payload,
-        {
-            "category",
-            "title",
-            "description",
-            "estimated_price",
-            "currency",
-            "hashtags",
-            "gig_type",
-            "estimated_duration",
-            "urgency",
-        },
-        "gig_post",
-    )
-
-    estimated_price = payload["estimated_price"]
-    if isinstance(estimated_price, bool) or not isinstance(estimated_price, int):
-        raise ValueError("gig_post.estimated_price must be an integer")
-    if estimated_price <= 0:
-        raise ValueError("gig_post.estimated_price must be greater than 0")
-
-    currency = payload["currency"]
-    if not isinstance(currency, str) or not _CURRENCY_RE.fullmatch(currency):
-        raise ValueError("gig_post.currency must be a 3-letter uppercase ISO 4217 code")
-
-    gig_type = payload["gig_type"]
-    if not isinstance(gig_type, str) or gig_type not in CANONICAL_GIG_TYPES:
-        raise ValueError("gig_post.gig_type must be one of: onsite, remote, hybrid")
-
-    urgency = payload["urgency"]
-    if not isinstance(urgency, str) or urgency not in CANONICAL_URGENCY:
-        raise ValueError("gig_post.urgency must be one of: urgent, high_priority, regular")
-
-    category_raw = payload["category"]
-    if not isinstance(category_raw, str):
-        raise ValueError("gig_post.category must be a string")
-    category = category_raw.strip().lower()
-    if category not in CANONICAL_CATEGORIES:
-        raise ValueError("gig_post.category must be one of: makeup, decor")
-
-    return {
-        "category": category,
-        "title": _validated_text(payload["title"], "gig_post.title"),
-        "description": _validated_text(payload["description"], "gig_post.description"),
-        "estimated_price": estimated_price,
-        "currency": currency,
-        "hashtags": _validated_string_array(payload["hashtags"], "gig_post.hashtags"),
-        "gig_type": gig_type,
-        "estimated_duration": _validated_text(payload["estimated_duration"], "gig_post.estimated_duration"),
-        "urgency": urgency,
     }
 
 

@@ -5,10 +5,8 @@ from __future__ import annotations
 import json
 
 import ai.v1.ai_pb2 as ai_pb2
-import gig.v1.gig_pb2 as gig_pb2
 
 from app.analysis_contract import (
-    JOB_TYPE_GIG_POST,
     JOB_TYPE_GOVERNMENT_ID_FACE_MATCH,
     JOB_TYPE_NORMAL_POST,
     JOB_TYPE_SELFIE_LIVENESS,
@@ -39,27 +37,9 @@ def archive_status_to_proto(status: str) -> int:
 def job_type_to_proto(job_type: str) -> int:
     mapping = {
         JOB_TYPE_NORMAL_POST: ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_NORMAL_POST,
-        JOB_TYPE_GIG_POST: ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_GIG_POST,
     }
     return mapping.get(job_type, ai_pb2.POST_MEDIA_ANALYSIS_JOB_TYPE_UNSPECIFIED)
 
-
-def gig_type_to_proto(value: str) -> int:
-    mapping = {
-        "onsite": gig_pb2.GIG_TYPE_ONSITE,
-        "remote": gig_pb2.GIG_TYPE_REMOTE,
-        "hybrid": gig_pb2.GIG_TYPE_HYBRID,
-    }
-    return mapping.get(value, gig_pb2.GIG_TYPE_UNSPECIFIED)
-
-
-def urgency_to_proto(value: str) -> int:
-    mapping = {
-        "urgent": gig_pb2.GIG_URGENCY_URGENT,
-        "high_priority": gig_pb2.GIG_URGENCY_HIGH_PRIORITY,
-        "regular": gig_pb2.GIG_URGENCY_REGULAR,
-    }
-    return mapping.get(value, gig_pb2.GIG_URGENCY_UNSPECIFIED)
 
 
 def to_proto_job(row: dict) -> ai_pb2.PostMediaAnalysisJob:
@@ -212,8 +192,6 @@ def analysis_result_to_proto(result: dict) -> ai_pb2.PostMediaAnalysisResult:
     proto.audio_language.CopyFrom(audio_language_to_proto(result["audio_language"]))
     if JOB_TYPE_NORMAL_POST in result:
         proto.normal_post.CopyFrom(normal_post_to_proto(result[JOB_TYPE_NORMAL_POST]))
-    if JOB_TYPE_GIG_POST in result:
-        proto.gig_post.CopyFrom(gig_post_to_proto(result[JOB_TYPE_GIG_POST]))
     return proto
 
 
@@ -270,20 +248,6 @@ def normal_post_to_proto(result: dict) -> ai_pb2.NormalPostAnalysisResult:
         hashtags=result["hashtags"],
         topics=result["topics"],
         category=result["category"],
-    )
-
-
-def gig_post_to_proto(result: dict) -> ai_pb2.GigPostAnalysisResult:
-    return ai_pb2.GigPostAnalysisResult(
-        category=result["category"],
-        title=result["title"],
-        description=result["description"],
-        estimated_price=result["estimated_price"],
-        currency=result["currency"],
-        hashtags=result["hashtags"],
-        gig_type=gig_type_to_proto(result["gig_type"]),
-        estimated_duration=result["estimated_duration"],
-        urgency=urgency_to_proto(result["urgency"]),
     )
 
 
