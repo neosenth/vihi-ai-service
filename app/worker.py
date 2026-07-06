@@ -7,8 +7,6 @@ import json
 import logging
 import os
 import tempfile
-from collections.abc import Callable
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -39,110 +37,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Bounded shutdown drain for in-flight analysis tasks (seconds).
-DRAIN_SECONDS_ENV = "WORKER_SHUTDOWN_DRAIN_SECONDS"
-DEFAULT_DRAIN_SECONDS = 25.0
-
-
-def _shutdown_drain_seconds() -> float:
-    raw = os.getenv(DRAIN_SECONDS_ENV, "").strip()
-    if not raw:
-        return DEFAULT_DRAIN_SECONDS
-    try:
-        value = float(raw)
-    except ValueError:
-        logger.warning("Invalid %s=%r; using default %ss", DRAIN_SECONDS_ENV, raw, DEFAULT_DRAIN_SECONDS)
-        return DEFAULT_DRAIN_SECONDS
-    if value < 0:
-        logger.warning("Negative %s=%r; using default %ss", DRAIN_SECONDS_ENV, raw, DEFAULT_DRAIN_SECONDS)
-        return DEFAULT_DRAIN_SECONDS
-    return value
-
 
 async def run() -> None:
-    """Standalone worker entrypoint (`python -m app.worker` / WORKER_MODE=worker)."""
     cfg = load_config(require_worker_dependencies=True)
-    runtime = await start_worker(cfg)
-    try:
-        await runtime.wait()
-    finally:
-        await runtime.stop()
-
-
-@dataclass
-class WorkerRuntime:
-    """Handle to the running worker consumer loops; `stop()` drains and closes."""
-
-    repo: JobRepository
-    nc: NATS
-    consume_task: asyncio.Task
-    deletion_task: asyncio.Task
-    in_flight: set[asyncio.Task]
-    _stopped: bool = field(default=False, repr=False)
-
-    async def wait(self) -> None:
-        """Block until the main consume loop exits (raises on loop failure)."""
-        await self.consume_task
-
-    def add_fatal_callbacks(self, on_fatal: Callable[[str], None]) -> None:
-        """Invoke ``on_fatal(loop_name)`` when a consumer loop terminates unexpectedly.
-
-        Used by WORKER_MODE=inprocess: both consumer loops run forever, so any
-        completion that is not part of a graceful ``stop()`` — an exception or
-        a premature clean return — is fatal and must take the whole process
-        down non-zero, matching the old separate worker Deployment (k8s
-        crashloop + backoff) instead of degrading to server-only.
-        """
-        self.consume_task.add_done_callback(self._fatal_callback(on_fatal, "analysis-consumer"))
-        self.deletion_task.add_done_callback(self._fatal_callback(on_fatal, "account-deletion-consumer"))
-
-    def _fatal_callback(self, on_fatal: Callable[[str], None], loop_name: str) -> Callable[[asyncio.Task], None]:
-        def _callback(task: asyncio.Task) -> None:
-            if self._stopped or task.cancelled():
-                return
-            # The exception itself (if any) is logged by _log_background_task_failure.
-            logger.critical(
-                "Worker %s loop terminated unexpectedly; escalating to process shutdown",
-                loop_name,
-            )
-            on_fatal(loop_name)
-
-        return _callback
-
-    async def stop(self) -> None:
-        """Cancel consumer loops, drain in-flight work (bounded), then close NATS and DB."""
-        if self._stopped:
-            return
-        self._stopped = True
-        self.consume_task.cancel()
-        self.deletion_task.cancel()
-        await asyncio.gather(self.consume_task, self.deletion_task, return_exceptions=True)
-        if self.in_flight:
-            drain_seconds = _shutdown_drain_seconds()
-            _, pending = await asyncio.wait(set(self.in_flight), timeout=drain_seconds)
-            if pending:
-                stranded = sorted(task.get_name() for task in pending)
-                logger.error(
-                    "Worker shutdown drain timed out after %ss; abandoning %d in-flight task(s)"
-                    " (unacked, NATS will redeliver): %s",
-                    drain_seconds,
-                    len(pending),
-                    ", ".join(stranded),
-                )
-                for task in pending:
-                    task.cancel()
-        if self.nc.is_connected:
-            await self.nc.drain()
-            await self.nc.close()
-        await self.repo.close()
-
-
-async def start_worker(cfg) -> WorkerRuntime:
-    """Build worker dependencies and start the consumer loops as background tasks.
-
-    Shared by the standalone worker entrypoint (`run`) and the in-process mode
-    started from the API server (WORKER_MODE=inprocess).
-    """
     repo = JobRepository(
         dsn=cfg.database.url,
         min_size=1,
@@ -150,98 +47,39 @@ async def start_worker(cfg) -> WorkerRuntime:
     )
     analyzer = GeminiAnalyzer(cfg)
     await repo.connect()
-    nc = NATS()
-    try:
-        s3 = boto3.client(
-            "s3",
-            endpoint_url=cfg.s3.endpoint or None,
-            region_name=cfg.s3.region,
-            aws_access_key_id=cfg.s3.access_key_id,
-            aws_secret_access_key=cfg.s3.secret_access_key,
-        )
-        rekognition = boto3.client(
-            "rekognition",
-            region_name=cfg.face_match.aws_region,
-            aws_access_key_id=cfg.face_match.aws_access_key_id,
-            aws_secret_access_key=cfg.face_match.aws_secret_access_key,
-            config=BotoConfig(retries={"max_attempts": 3, "mode": "standard"}),
-        )
-        face_matcher = RekognitionFaceMatcher(
-            rekognition,
-            min_face_confidence=cfg.face_match.min_face_confidence,
-            quality_filter=cfg.face_match.quality_filter,
-        )
-
-        nats_servers = [s.strip() for s in cfg.nats.servers.split(",") if s.strip()]
-        await nc.connect(servers=nats_servers, token=cfg.nats.auth_token)
-        js = nc.jetstream()
-        subscription = await js.pull_subscribe(cfg.nats.subject_ai_events, durable=cfg.nats.durable)
-    except Exception:
-        if nc.is_connected:
-            await nc.close()
-        await repo.close()
-        raise
-
-    in_flight: set[asyncio.Task] = set()
-    consume_task = asyncio.create_task(
-        _consume_analysis_jobs(
-            subscription=subscription,
-            repo=repo,
-            js=js,
-            cfg=cfg,
-            s3=s3,
-            analyzer=analyzer,
-            face_matcher=face_matcher,
-            in_flight=in_flight,
-        )
+    s3 = boto3.client(
+        "s3",
+        endpoint_url=cfg.s3.endpoint or None,
+        region_name=cfg.s3.region,
+        aws_access_key_id=cfg.s3.access_key_id,
+        aws_secret_access_key=cfg.s3.secret_access_key,
     )
-    consume_task.add_done_callback(_log_background_task_failure)
+    rekognition = boto3.client(
+        "rekognition",
+        region_name=cfg.face_match.aws_region,
+        aws_access_key_id=cfg.face_match.aws_access_key_id,
+        aws_secret_access_key=cfg.face_match.aws_secret_access_key,
+        config=BotoConfig(retries={"max_attempts": 3, "mode": "standard"}),
+    )
+    face_matcher = RekognitionFaceMatcher(
+        rekognition,
+        min_face_confidence=cfg.face_match.min_face_confidence,
+        quality_filter=cfg.face_match.quality_filter,
+    )
+
+    nc = NATS()
+    nats_servers = [s.strip() for s in cfg.nats.servers.split(",") if s.strip()]
+    await nc.connect(servers=nats_servers, token=cfg.nats.auth_token)
+    js = nc.jetstream()
+    subscription = await js.pull_subscribe(cfg.nats.subject_ai_events, durable=cfg.nats.durable)
     deletion_task = asyncio.create_task(_run_account_deletion_worker(repo=repo, js=js, cfg=cfg, s3=s3))
     deletion_task.add_done_callback(_log_background_task_failure)
     logger.info("vihi-ai-worker runtime started from vihi-ai-service image")
-    return WorkerRuntime(
-        repo=repo,
-        nc=nc,
-        consume_task=consume_task,
-        deletion_task=deletion_task,
-        in_flight=in_flight,
-    )
 
-
-async def start_in_process_worker(on_fatal: Callable[[str], None] | None = None) -> WorkerRuntime:
-    """Start the worker loops inside the API server process (WORKER_MODE=inprocess).
-
-    Worker-lane failures are fatal to the whole pod, exactly like the old
-    separate worker Deployment:
-
-    - A startup failure propagates to the caller, which must log and exit the
-      process non-zero (k8s crashloop + backoff) — the server must NOT degrade
-      to server-only.
-    - ``on_fatal`` (when provided) is invoked with the loop name if either
-      consumer loop later terminates unexpectedly; the caller uses it to run
-      the graceful shutdown path and exit non-zero.
-    """
-    cfg = load_config(require_worker_dependencies=True)
-    runtime = await start_worker(cfg)
-    if on_fatal is not None:
-        runtime.add_fatal_callbacks(on_fatal)
-    return runtime
-
-
-async def _consume_analysis_jobs(
-    *,
-    subscription,
-    repo: JobRepository,
-    js: JetStreamContext,
-    cfg,
-    s3,
-    analyzer: GeminiAnalyzer,
-    face_matcher: RekognitionFaceMatcher,
-    in_flight: set[asyncio.Task],
-) -> None:
     semaphore = asyncio.Semaphore(cfg.worker.concurrency)
+    in_flight: set[asyncio.Task[None]] = set()
 
-    def _on_task_done(task: asyncio.Task) -> None:
+    def _on_task_done(task: asyncio.Task[None]) -> None:
         semaphore.release()
         in_flight.discard(task)
         try:
@@ -251,34 +89,41 @@ async def _consume_analysis_jobs(
         if err:
             logger.error("Worker task failed", exc_info=(type(err), err, err.__traceback__))
 
-    while True:
-        await semaphore.acquire()
-        try:
-            messages = await subscription.fetch(batch=1, timeout=1.0)
-        except NATSTimeoutError:
-            semaphore.release()
-            continue
-        if not messages:
-            semaphore.release()
-            continue
+    try:
+        while True:
+            await semaphore.acquire()
+            try:
+                messages = await subscription.fetch(batch=1, timeout=1.0)
+            except NATSTimeoutError:
+                semaphore.release()
+                continue
+            if not messages:
+                semaphore.release()
+                continue
 
-        for msg in messages:
-            task = asyncio.create_task(
-                _process_message(
-                    msg=msg,
-                    repo=repo,
-                    js=js,
-                    cfg=cfg,
-                    s3=s3,
-                    analyzer=analyzer,
-                    face_matcher=face_matcher,
-                ),
-                # Renamed to "ai-analysis-job:<job_id>" once the message is
-                # parsed, so a drain timeout can log stranded job IDs.
-                name="ai-analysis-message",
-            )
-            in_flight.add(task)
-            task.add_done_callback(_on_task_done)
+            for msg in messages:
+                task = asyncio.create_task(
+                    _process_message(
+                        msg=msg,
+                        repo=repo,
+                        js=js,
+                        cfg=cfg,
+                        s3=s3,
+                        analyzer=analyzer,
+                        face_matcher=face_matcher,
+                    )
+                )
+                in_flight.add(task)
+                task.add_done_callback(_on_task_done)
+    finally:
+        deletion_task.cancel()
+        await asyncio.gather(deletion_task, return_exceptions=True)
+        if in_flight:
+            await asyncio.gather(*in_flight, return_exceptions=True)
+        if nc.is_connected:
+            await nc.drain()
+            await nc.close()
+        await repo.close()
 
 
 def _log_background_task_failure(task: asyncio.Task[None]) -> None:
@@ -349,19 +194,18 @@ async def _handle_account_deletion_message(
 
     objects = await repo.list_user_storage_objects(user_id)
     for obj in objects:
-        await _delete_s3_object_if_present(s3, obj["bucket"], obj["key"])
+        _delete_s3_object_if_present(s3, obj["bucket"], obj["key"])
     await repo.purge_user_data(user_id)
     await _publish_account_deletion_completed(js=js, cfg=cfg, user_id=user_id, deletion_job_id=deletion_job_id)
 
 
-async def _delete_s3_object_if_present(s3, bucket: str, key: str) -> None:
+def _delete_s3_object_if_present(s3, bucket: str, key: str) -> None:
     bucket = (bucket or "").strip()
     key = (key or "").strip()
     if not bucket or not key:
         return
     try:
-        # boto3 is synchronous; keep the blocking network call off the event loop.
-        await asyncio.to_thread(s3.delete_object, Bucket=bucket, Key=key)
+        s3.delete_object(Bucket=bucket, Key=key)
     except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code", "")
         if code in {"404", "NoSuchKey", "NotFound"}:
@@ -455,9 +299,6 @@ async def _process_message(
         s3_key = data.get("s3_key", "")
         if not job_id:
             raise ValueError("missing job id in event data")
-        current = asyncio.current_task()
-        if current is not None:
-            current.set_name(f"ai-analysis-job:{job_id}")
         if job_type == JOB_TYPE_NORMAL_POST:
             logger.info("Skipping post media submitted event %s; direct inline analysis handles this path", job_id)
             should_ack = True
