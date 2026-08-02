@@ -1397,7 +1397,7 @@ protobuf = "^5.26.0"
 
 [package.source]
 type = "git"
-url = "https://github.com/neosenth/vihi-gen-python.git"
+url = "https://github.com/neosenth/pivot-vihi-gen-python.git"
 reference = "v0.0.214"
 resolved_reference = "99b0a7ae9d4f6828ebcd85918ae3731761382c3a"
 
@@ -1510,4 +1510,4 @@ type = ["pytest-mypy"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "4999656a72cd66b3337cce70915cd0b8ed70149f46e775b15377698d61f5275c"
+content-hash = "4ba3d00d60bc5040e65212159bc18d88dc06b44a9e1ac7ef59b3b3881d26853e"
