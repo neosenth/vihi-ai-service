@@ -69,7 +69,7 @@ async def run() -> None:
 
     nc = NATS()
     nats_servers = [s.strip() for s in cfg.nats.servers.split(",") if s.strip()]
-    await nc.connect(servers=nats_servers, token=cfg.nats.auth_token)
+    await nc.connect(servers=nats_servers, token=cfg.nats.auth_token or None)
     js = nc.jetstream()
     subscription = await js.pull_subscribe(cfg.nats.subject_ai_events, durable=cfg.nats.durable)
     deletion_task = asyncio.create_task(_run_account_deletion_worker(repo=repo, js=js, cfg=cfg, s3=s3))

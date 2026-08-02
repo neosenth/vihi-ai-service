@@ -204,8 +204,6 @@ def _validate(cfg: Config, *, require_worker_dependencies: bool) -> None:
         raise ValueError("S3_VERIFICATION_BUCKET is required")
     if not cfg.nats.servers:
         raise ValueError("NATS_SERVERS is required")
-    if not cfg.nats.auth_token:
-        raise ValueError("NATS_AUTH_TOKEN is required")
     if not cfg.nats.subject_ai_events:
         raise ValueError("NATS_SUBJECT_AI_EVENTS is required")
     if not cfg.nats.subject_ai_dlq:

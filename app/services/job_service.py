@@ -26,7 +26,7 @@ class JobService:
     async def start(self) -> None:
         self._nc = NATS()
         nats_servers = [s.strip() for s in self._cfg.nats.servers.split(",") if s.strip()]
-        await self._nc.connect(servers=nats_servers, token=self._cfg.nats.auth_token)
+        await self._nc.connect(servers=nats_servers, token=self._cfg.nats.auth_token or None)
         self._js = self._nc.jetstream()
 
     async def stop(self) -> None:
