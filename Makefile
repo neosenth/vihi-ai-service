@@ -3,7 +3,7 @@ PYTHON=poetry run python
 PYTEST=poetry run python -m pytest
 DOCKER_IMAGE=ghcr.io/neosenth/vihi-ai-service
 DATABASE_URL?=postgresql://vihi:vihi123@localhost:5432/vihi_ai?sslmode=disable
-SDK_REPO=https://github.com/neosenth/pivot-vihi-gen-python.git
+SDK_REPO=https://github.com/neosenth/vihi-gen-python.git
 
 .PHONY: all run update-sdk update-and-run test test-cover clean help deps lint fmt \
         migrate-up migrate-down migrate-status \
