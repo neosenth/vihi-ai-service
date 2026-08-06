@@ -42,7 +42,9 @@ async def run() -> None:
     cfg = load_config(require_worker_dependencies=True)
     repo = JobRepository(
         dsn=cfg.database.url,
-        min_size=1,
+        # 0, not 1: asyncpg opens min_size connections eagerly inside
+        # create_pool, which wakes Postgres at boot. See LAZY_DB_PLAN.md.
+        min_size=0,
         max_size=max(2, cfg.worker.concurrency + 1),
     )
     analyzer = GeminiAnalyzer(cfg)

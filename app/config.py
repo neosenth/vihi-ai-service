@@ -43,7 +43,13 @@ class ServerConfig:
 class DatabaseConfig:
     url: str = ""
     max_pool_size: int = 20
-    min_pool_size: int = 2
+    # min_pool_size 0, not 2: asyncpg.create_pool() opens min_size connections
+    # EAGERLY, during create_pool. On scale-to-zero that made every container
+    # boot -- including boots caused by bots hitting the static marketing site
+    # -- connect to Postgres and wake it for ~20 minutes, before anyone had
+    # asked this service for anything. At 0 the pool dials on first acquire().
+    # See LAZY_DB_PLAN.md.
+    min_pool_size: int = 0
 
 
 @dataclass
@@ -139,7 +145,7 @@ def load_config(*, require_worker_dependencies: bool = False) -> Config:
         database=DatabaseConfig(
             url=db_url,
             max_pool_size=_env_int("DB_MAX_OPEN_CONNS", 20),
-            min_pool_size=_env_int("DB_MIN_OPEN_CONNS", 2),
+            min_pool_size=_env_int("DB_MIN_OPEN_CONNS", 0),
         ),
         s3=S3Config(
             endpoint=_env("S3_ENDPOINT", ""),
